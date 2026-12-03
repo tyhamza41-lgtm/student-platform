@@ -45,6 +45,7 @@ async function renderIssuesRoute(path, user = student) {
   const router = createMemoryRouter([
     { path: '/issues', element: <IssuesListPage /> },
     { path: '/issues/create', element: <IssueFormPage /> },
+    { path: '/issues/:issueId/edit', element: <IssueFormPage /> },
     { path: '/issues/:issueId', element: <IssueDetailsPage /> },
     { path: '/director/issues', element: <IssuesListPage directorMode /> },
     { path: '/director/issues/:issueId', element: <IssueDetailsPage directorMode /> },
@@ -85,6 +86,47 @@ async function addOtherClassIssue() {
       title: 'Library lab availability',
       description: 'The lab schedule needs clarification.',
       submittedAt: '2026-11-24T11:00:00.000Z',
+      status: 'PENDING',
+    })
+  })
+}
+
+async function addPendingIssueForRepresentative() {
+  await transact((database) => {
+    database.issues.push({
+      id: 'issue-pending-representative',
+      classId: 'class-ginf-2',
+      submittedById: 'representative-1',
+      title: 'Broken classroom lights',
+      description: 'Several lights are not working in room B12.',
+      submittedAt: '2026-11-27T09:00:00.000Z',
+      status: 'PENDING',
+    })
+  })
+}
+
+async function addIssueOwnedByAnotherRepresentative() {
+  await transact((database) => {
+    const studentClass = database.classes.find((item) => item.id === 'class-ginf-2')
+    studentClass.studentIds.push('representative-2')
+    studentClass.activeRepresentativeIds.push('representative-2')
+    database.users.push({
+      id: 'representative-2',
+      name: 'Another Representative',
+      email: 'another.rep@studentplatform.ma',
+      role: 'STUDENT',
+      classId: 'class-ginf-2',
+      isActive: true,
+      isRepresentative: true,
+      representativeStatus: 'ACTIVE',
+    })
+    database.issues.push({
+      id: 'issue-another-representative',
+      classId: 'class-ginf-2',
+      submittedById: 'representative-2',
+      title: 'Issue from another representative',
+      description: 'This issue belongs to another representative.',
+      submittedAt: '2026-11-27T10:00:00.000Z',
       status: 'PENDING',
     })
   })
@@ -298,6 +340,107 @@ describe('Class Issues experience', () => {
         }),
       ]),
     )
+  })
+
+  it('lets a representative edit their pending issue without changing its identity or workflow metadata', async () => {
+    await addPendingIssueForRepresentative()
+    const original = await issuesService.getById('issue-pending-representative')
+    const user = userEvent.setup()
+    const { router } = await renderIssuesRoute('/issues/issue-pending-representative', representative)
+
+    expect(await screen.findByRole('link', { name: 'Edit issue' }))
+      .toHaveAttribute('href', '/issues/issue-pending-representative/edit')
+    await user.click(screen.getByRole('link', { name: 'Edit issue' }))
+    expect(await screen.findByRole('heading', { name: 'Edit issue' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Issue title' })).toHaveValue(original.title)
+    expect(screen.getByRole('textbox', { name: 'Description' })).toHaveValue(original.description)
+
+    await user.clear(screen.getByRole('textbox', { name: 'Issue title' }))
+    await user.type(screen.getByRole('textbox', { name: 'Issue title' }), 'Updated classroom lights')
+    await user.clear(screen.getByRole('textbox', { name: 'Description' }))
+    await user.type(screen.getByRole('textbox', { name: 'Description' }), 'The lights have been checked again.')
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    expect(await screen.findByRole('heading', { name: 'Updated classroom lights' })).toBeInTheDocument()
+    const updated = await issuesService.getById('issue-pending-representative')
+    expect(updated).toMatchObject({
+      id: original.id,
+      submittedById: original.submittedById,
+      submittedAt: original.submittedAt,
+      status: original.status,
+      title: 'Updated classroom lights',
+      description: 'The lights have been checked again.',
+    })
+    expect((await issuesService.getAll()).filter((issue) => issue.id === original.id)).toHaveLength(1)
+    expect(router.state.location.pathname).toBe('/issues/issue-pending-representative')
+  })
+
+  it('prevents representatives from editing or deleting another representative’s issue', async () => {
+    await addIssueOwnedByAnotherRepresentative()
+    const { router } = await renderIssuesRoute('/issues/issue-another-representative', representative)
+    expect(await screen.findByRole('heading', { name: 'Issue from another representative' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Edit issue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete issue' })).not.toBeInTheDocument()
+
+    await expect(issuesService.update(
+      'issue-another-representative',
+      { title: 'Unauthorized edit' },
+      representative.id,
+    )).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(issuesService.deleteIssue(
+      'issue-another-representative',
+      representative.id,
+    )).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    expect(await issuesService.getById('issue-another-representative')).toMatchObject({
+      title: 'Issue from another representative',
+      submittedById: 'representative-2',
+    })
+    router.dispose()
+  })
+
+  it('does not expose representative issue actions to a Student without Representative permission', async () => {
+    await addPendingIssueForRepresentative()
+    const { router } = await renderIssuesRoute('/issues/issue-pending-representative', student)
+    expect(await screen.findByRole('heading', { name: 'Broken classroom lights' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Edit issue' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Delete issue' })).not.toBeInTheDocument()
+    await expect(issuesService.update(
+      'issue-pending-representative',
+      { title: 'Unauthorized edit' },
+      student.id,
+    )).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(issuesService.deleteIssue('issue-pending-representative', student.id))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' })
+    router.dispose()
+  })
+
+  it('lets a representative cancel or confirm deletion of their own issue', async () => {
+    await commentsService.add({
+      issueId: 'issue-1',
+      content: 'Comment removed with representative issue.',
+    }, student.id)
+    const user = userEvent.setup()
+    const { router } = await renderIssuesRoute('/issues/issue-1', representative)
+    expect(await screen.findByRole('button', { name: 'Delete issue' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Edit issue' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Delete issue' }))
+    let confirmation = await screen.findByRole('dialog', { name: 'Delete this class issue?' })
+    expect(confirmation).toHaveTextContent('irreversible')
+    await user.click(within(confirmation).getByRole('button', { name: 'Cancel' }))
+    expect(await issuesService.getById('issue-1')).toBeTruthy()
+    expect(await commentsService.getAll({ issueId: 'issue-1' })).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: 'Delete issue' }))
+    confirmation = await screen.findByRole('dialog', { name: 'Delete this class issue?' })
+    await user.click(within(confirmation).getByRole('button', { name: 'Delete issue' }))
+
+    expect(await screen.findByRole('heading', { name: 'Class Issues' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('Your issue has been deleted.')
+    expect(await issuesService.getById('issue-1')).toBeNull()
+    expect(await commentsService.getAll({ issueId: 'issue-1' })).toHaveLength(0)
+    expect((await getMockDatabaseSnapshot()).issues.some((issue) => issue.id === 'issue-1')).toBe(false)
+    expect(router.state.location.pathname).toBe('/issues')
   })
 
   it('shows issue details and comment snapshots, submits a comment, and lets its author delete it', async () => {

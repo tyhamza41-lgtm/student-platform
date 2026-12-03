@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
+import { Pencil, Trash2 } from 'lucide-react'
 import {
   Alert,
   Avatar,
@@ -11,6 +12,7 @@ import {
   FormField,
   Textarea,
 } from '../../../components/ui'
+import { isRepresentative } from '../../../constants/navigation'
 import { ROUTES } from '../../../constants/routes'
 import { USER_ROLES } from '../../../constants/roles'
 import { useAuth } from '../../../context/AuthContext'
@@ -165,14 +167,18 @@ function IssueDetailsPage({ directorMode = false }) {
   }
 
   async function handleDeleteIssue() {
-    if (!canManageIssue || !issue) return
+    if (!canDeleteIssue || !issue) return
     setDeletingIssue(true)
     setActionError('')
     try {
       await issuesService.deleteIssue(issue.id, currentUser.id)
       navigate(directorMode ? ROUTES.DIRECTOR.ISSUES : ROUTES.ISSUES, {
         replace: true,
-        state: { successMessage: 'Issue deleted. Platform users have been notified.' },
+        state: {
+          successMessage: canManageIssue
+            ? 'Issue deleted. Platform users have been notified.'
+            : 'Your issue has been deleted.',
+        },
       })
     } catch (deleteError) {
       setActionError(deleteError.message || 'The issue could not be deleted.')
@@ -191,6 +197,11 @@ function IssueDetailsPage({ directorMode = false }) {
   const backRoute = directorMode ? ROUTES.DIRECTOR.ISSUES : ROUTES.ISSUES
   const canComment = Boolean(currentUser) &&
     currentUser.isActive !== false
+  const isRepresentativeOwner = !directorMode &&
+    issue?.submittedById === currentUser?.id &&
+    isRepresentative(currentUser)
+  const canEditIssue = isRepresentativeOwner && issue.status === issuesService.ISSUE_STATUS.PENDING
+  const canDeleteIssue = canManageIssue || isRepresentativeOwner
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -219,6 +230,29 @@ function IssueDetailsPage({ directorMode = false }) {
 
           <Card className="space-y-6 sm:p-8">
             <header>
+              {(canEditIssue || (isRepresentativeOwner && !canManageIssue)) && (
+                <div className="mb-4 flex flex-wrap justify-end gap-2">
+                  {canEditIssue && (
+                    <Link
+                      to={ROUTES.ISSUE_EDIT(issue.id)}
+                      className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
+                    >
+                      <Pencil aria-hidden="true" className="size-4" />
+                      {t('Edit issue')}
+                    </Link>
+                  )}
+                  {isRepresentativeOwner && !canManageIssue && (
+                    <Button
+                      variant="danger"
+                      onClick={() => setConfirmIssueDelete(true)}
+                      disabled={deletingIssue}
+                    >
+                      <Trash2 aria-hidden="true" className="size-4" />
+                      {t('Delete issue')}
+                    </Button>
+                  )}
+                </div>
+              )}
               <div className="flex flex-wrap items-center gap-2">
                 <Badge variant={STATUS_VARIANTS[issue.status] || 'default'} dot>
                   {t(STATUS_LABELS[issue.status] || issue.status)}
@@ -436,9 +470,11 @@ function IssueDetailsPage({ directorMode = false }) {
         onClose={() => setConfirmIssueDelete(false)}
         onConfirm={handleDeleteIssue}
         title={t('Delete this class issue?')}
-        message={issue
-          ? t('Delete “{title}”? Associated comments will be removed and platform users will be notified.', { title: issue.title })
-          : ''}
+        message={issue && isRepresentativeOwner && !canManageIssue
+          ? t('Delete “{title}”? This action is irreversible and will permanently remove the issue and its comments.', { title: issue.title })
+          : issue
+            ? t('Delete “{title}”? Associated comments will be removed and platform users will be notified.', { title: issue.title })
+            : ''}
         confirmText={t('Delete issue')}
         isLoading={deletingIssue}
       />

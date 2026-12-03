@@ -96,6 +96,14 @@ const router = createBrowserRouter([
             element: <IssueDetailsPage />,
           },
           {
+            path: ROUTES.ISSUE_EDIT(':issueId'),
+            element: (
+              <RequireRepresentative>
+                <IssueFormPage />
+              </RequireRepresentative>
+            ),
+          },
+          {
             path: ROUTES.PROFILE,
             element: <ProfilePage />,
           },

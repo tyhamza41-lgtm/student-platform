@@ -16,6 +16,7 @@ export const ROUTES = {
   EVENT_DETAILS: (eventId) => `/events/${eventId}`,
   ISSUES: '/issues',
   ISSUE_DETAILS: (issueId) => `/issues/${issueId}`,
+  ISSUE_EDIT: (issueId) => `/issues/${issueId}/edit`,
 
   PROFILE: '/profile',
   USER_PROFILE: (userId) => `/users/${userId}`,

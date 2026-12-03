@@ -104,11 +104,11 @@ export async function update(id, data, actorId) {
       [USER_ROLES.STUDENT, USER_ROLES.DIRECTOR],
     )
     const issue = requireRecord(database, 'issues', id)
-    if (
-      actor.role !== USER_ROLES.DIRECTOR &&
-      !(actor.isRepresentative && actor.representativeStatus === 'ACTIVE' && issue.submittedById === actor.id && issue.status === ISSUE_STATUS.PENDING)
-    ) {
-      throw new MockDataError('FORBIDDEN', 'Only the Director or the submitting representative may edit a pending issue.')
+    if (actor.role !== USER_ROLES.DIRECTOR) {
+      requireActiveRepresentative(database, actor.id, issue.classId)
+      if (issue.submittedById !== actor.id || issue.status !== ISSUE_STATUS.PENDING) {
+        throw new MockDataError('FORBIDDEN', 'Only the submitting representative may edit a pending issue.')
+      }
     }
     for (const field of ['title', 'description']) {
       if (Object.hasOwn(data, field)) issue[field] = data[field].trim()
@@ -143,17 +143,28 @@ export async function updateStatus(id, status, directorId) {
   })
 }
 
-export async function deleteIssue(id, directorId) {
+export async function deleteIssue(id, actorId) {
   const deletedIssue = await transact((database, createId) => {
-    const director = requireDirector(database, directorId)
+    const actor = requireActor(
+      database,
+      actorId,
+      [USER_ROLES.STUDENT, USER_ROLES.DIRECTOR],
+    )
     const issue = requireRecord(database, 'issues', id)
-    createModerationDeletionNotifications(database, createId, {
-      itemType: 'CLASS_ISSUE',
-      itemId: issue.id,
-      itemTitle: issue.title,
-      directorName: director.name,
-      deletedAt: new Date().toISOString(),
-    })
+    if (actor.role === USER_ROLES.DIRECTOR) {
+      createModerationDeletionNotifications(database, createId, {
+        itemType: 'CLASS_ISSUE',
+        itemId: issue.id,
+        itemTitle: issue.title,
+        directorName: actor.name,
+        deletedAt: new Date().toISOString(),
+      })
+    } else {
+      requireActiveRepresentative(database, actor.id, issue.classId)
+      if (issue.submittedById !== actor.id) {
+        throw new MockDataError('FORBIDDEN', 'Only the submitting representative may delete this issue.')
+      }
+    }
     database.comments = database.comments.filter((comment) => comment.issueId !== id)
     database.issues = database.issues.filter((item) => item.id !== id)
     return issue
