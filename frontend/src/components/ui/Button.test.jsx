@@ -12,7 +12,7 @@ describe('Button', () => {
 
     const button = screen.getByRole('button', { name: 'Save' })
     expect(button).toHaveAttribute('type', 'button')
-    expect(button).toHaveClass('bg-violet-600')
+    expect(button).toHaveClass('bg-violet-600', 'text-white')
 
     await user.click(button)
 

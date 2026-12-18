@@ -9,8 +9,6 @@ import EventRegistrationDialog from '../../events/components/EventRegistrationDi
 import { formatDate } from '../../../utils/formatDate'
 import { useTranslation } from '../../../context/PreferencesContext'
 
-const dashboardLoadedAt = Date.now()
-
 function UpcomingEvents({
   events = [],
   registeredEventIds = new Set(),
@@ -141,7 +139,7 @@ function UpcomingEvents({
                     {isRegistered ? (
                       <p className="text-xs font-medium text-emerald-700" role="status">{t('You’re registered')}</p>
                     ) : currentUser?.role === USER_ROLES.STUDENT && currentUser.isActive !== false &&
-                      event.status !== 'CANCELLED' && new Date(event.date).getTime() > dashboardLoadedAt ? (
+                      event.status !== 'CANCELLED' ? (
                       <Button
                         variant="primary"
                         size="sm"

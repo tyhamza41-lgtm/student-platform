@@ -10,6 +10,7 @@ function Popover({
   align = 'center',
   isOpen,
   onOpenChange,
+  ariaLabelledBy,
   className,
 }) {
   const [internalOpen, setInternalOpen] = useState(false)
@@ -151,6 +152,7 @@ function Popover({
           ref={popoverRef}
           role="dialog"
           aria-modal="false"
+          aria-labelledby={ariaLabelledBy}
           data-side={position?.side || side}
           style={{
             position: 'fixed',

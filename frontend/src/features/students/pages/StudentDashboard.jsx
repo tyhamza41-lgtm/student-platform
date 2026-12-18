@@ -33,11 +33,12 @@ function DashboardEmptyState({ title, description, icon }) {
   )
 }
 
-function ClassInformation({ student, stacked = false }) {
+function ClassInformation({ classId, stacked = false }) {
+  const classKey = typeof classId === 'string' && classId.trim() ? classId : 'unassigned'
   return (
     <div className={`grid min-w-0 gap-5 ${stacked ? '' : 'md:grid-cols-2'}`}>
-      <ClassOverview student={student} />
-      <RecentClassIssues />
+      <ClassOverview key={`overview-${classKey}`} classId={classId} />
+      <RecentClassIssues key={`issues-${classKey}`} classId={classId} />
     </div>
   )
 }
@@ -78,6 +79,7 @@ function StudentDashboard({ postsData }) {
   const [postsError, setPostsError] = useState('')
   const [postsReload, setPostsReload] = useState(0)
   const [loadedEvents, setLoadedEvents] = useState([])
+  const [dashboardNow, setDashboardNow] = useState(() => Date.now())
   const [eventsLoading, setEventsLoading] = useState(true)
   const [eventsError, setEventsError] = useState('')
   const [eventsReload, setEventsReload] = useState(0)
@@ -126,6 +128,23 @@ function StudentDashboard({ postsData }) {
     return () => { active = false }
   }, [currentUser?.id, currentUser?.isActive, currentUser?.role, eventsReload])
 
+  useEffect(() => {
+    if (isAssociation) return undefined
+
+    const nextMidnight = new Date(dashboardNow)
+    nextMidnight.setHours(24, 0, 0, 0)
+    const nextEventTime = loadedEvents.reduce((next, event) => {
+      const timestamp = new Date(event.date).getTime()
+      return timestamp > dashboardNow && timestamp < next ? timestamp : next
+    }, Number.POSITIVE_INFINITY)
+    const nextUpdateAt = Math.min(nextMidnight.getTime(), nextEventTime)
+    const timeout = setTimeout(
+      () => setDashboardNow(Date.now()),
+      Math.max(0, nextUpdateAt - dashboardNow) + 1,
+    )
+    return () => clearTimeout(timeout)
+  }, [dashboardNow, isAssociation, loadedEvents])
+
   const student = isAssociation
     ? { name: currentUser?.name || 'Association' }
     : {
@@ -136,7 +155,8 @@ function StudentDashboard({ postsData }) {
       }
 
   const hasPosts = loadedPosts.length > 0
-  const hasEvents = loadedEvents.length > 0
+  const upcomingEvents = loadedEvents.filter((event) => new Date(event.date).getTime() > dashboardNow)
+  const hasEvents = upcomingEvents.length > 0
   const showEventsPanel = hasEvents || eventsLoading || Boolean(eventsError)
 
   function removePost(postId) {
@@ -191,7 +211,7 @@ function StudentDashboard({ postsData }) {
     if (hasEvents) {
       return (
         <UpcomingEvents
-          events={loadedEvents}
+          events={upcomingEvents}
           registeredEventIds={registeredEventIds}
           onEventRegistered={updateRegisteredEvent}
           layout={layout}
@@ -213,7 +233,8 @@ function StudentDashboard({ postsData }) {
           />
         ) : (
           <StudentStats
-            events={loadedEvents}
+            classId={currentUser?.classId}
+            events={upcomingEvents}
             registeredEventIds={registeredEventIds}
           />
         )}
@@ -230,7 +251,7 @@ function StudentDashboard({ postsData }) {
             aria-label={t(isAssociation ? 'Association dashboard information' : 'Student dashboard information')}
           >
             {renderEventsPanel()}
-            {!isAssociation && <ClassInformation student={student} stacked />}
+            {!isAssociation && <ClassInformation classId={currentUser?.classId} stacked />}
           </aside>
         </div>
       ) : (
@@ -261,7 +282,7 @@ function StudentDashboard({ postsData }) {
               />
             </div>
           )}
-          {!isAssociation && <ClassInformation student={student} />}
+          {!isAssociation && <ClassInformation classId={currentUser?.classId} />}
         </div>
       )}
     </div>

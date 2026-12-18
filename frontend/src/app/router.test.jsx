@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { users } from '../../tests/auth-fixtures'
@@ -58,27 +58,29 @@ async function renderRoute(path, user) {
 
 describe('application router', () => {
   it.each([
-    ['/login', 'Sign in'],
-    ['/register', 'Create account'],
+    ['/login', 'Login'],
+    ['/register', 'Create an account'],
   ])('renders the public route %s', async (path, heading) => {
     await renderRoute(path)
 
     expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument()
   })
 
-  it('keeps public registration as a placeholder without role selection', async () => {
+  it('renders public Student registration without privileged role selection', async () => {
     await renderRoute('/register')
 
-    expect(await screen.findByRole('heading', { name: 'Create account' })).toBeInTheDocument()
-    expect(screen.getByText('Registration page — coming soon.')).toBeInTheDocument()
-    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Create an account' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Full name' })).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Email address' })).toBeInTheDocument()
+    expect(await screen.findByText('Class / Group')).toBeInTheDocument()
+    expect(document.getElementById('register-class')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Association|Director/i })).not.toBeInTheDocument()
   })
 
   it('redirects unauthenticated direct access to a protected route to login', async () => {
     const memoryRouter = await renderRoute('/feed')
 
-    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Login' })).toBeInTheDocument()
     expect(memoryRouter.state.location.pathname).toBe('/login')
   })
 
@@ -90,7 +92,7 @@ describe('application router', () => {
   ])('renders My Activity for an authenticated %s', async (_role, user) => {
     await renderRoute('/my-activity', user)
     expect(await screen.findByRole('heading', { name: 'My Activity' })).toBeInTheDocument()
-    expect(screen.getByRole('group', { name: 'Filter activity' })).toBeInTheDocument()
+    expect(await screen.findByRole('group', { name: 'Filter activity' })).toBeInTheDocument()
     const mobileNavigation = within(screen.getByRole('navigation', { name: 'Mobile navigation' }))
     if (user.role === 'ASSOCIATION') {
       expect(mobileNavigation.queryByRole('link', { name: 'My Activity' })).not.toBeInTheDocument()
@@ -131,12 +133,15 @@ describe('application router', () => {
     const memoryRouter = await renderRoute('/issues', user)
 
     expect(await screen.findByRole('heading', { name: 'Class Issues' })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Climatiseur en panne dans la salle B12' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Climatiseur en panne dans la salle B12' })).toBeInTheDocument()
     await userEvent.setup().click(
       screen.getByRole('link', { name: 'View issue: Climatiseur en panne dans la salle B12' }),
     )
-    expect(await screen.findByRole('heading', { name: 'Climatiseur en panne dans la salle B12' })).toBeInTheDocument()
-    expect(screen.getByRole('textbox', { name: 'Add a comment' })).toBeInTheDocument()
+    await waitFor(() => {
+      expect(memoryRouter.state.location.pathname).toBe('/issues/issue-1')
+    })
+    expect(await screen.findByRole('textbox', { name: 'Add a comment' }, { timeout: 3000 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Climatiseur en panne dans la salle B12' }, { timeout: 3000 })).toBeInTheDocument()
     expect(memoryRouter.state.location.pathname).toBe('/issues/issue-1')
   })
 
@@ -279,7 +284,7 @@ describe('application router', () => {
     await user.click(screen.getByRole('button', { name: 'Open user menu' }))
     menu = screen.getByRole('menu')
     await user.click(within(menu).getByRole('menuitem', { name: 'Sign out' }))
-    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Login' })).toBeInTheDocument()
     expect(memoryRouter.state.location.pathname).toBe('/login')
   })
 

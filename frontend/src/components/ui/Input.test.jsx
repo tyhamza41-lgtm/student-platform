@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import Input from './Input'
+import Textarea from './Textarea'
 
 describe('Input', () => {
   it('associates its label, required state, and helper text', () => {
@@ -24,6 +25,22 @@ describe('Input', () => {
       'id',
       'email-description',
     )
+  })
+
+  it('uses the higher-contrast placeholder token while keeping entered text distinct', () => {
+    render(<Input placeholder="Enter your name" />)
+
+    const input = screen.getByRole('textbox')
+    expect(input).toHaveClass('placeholder:text-slate-500')
+    expect(input).toHaveClass('text-slate-900')
+  })
+
+  it('uses the higher-contrast placeholder token in multiline fields', () => {
+    render(<Textarea placeholder="Write a description" />)
+
+    const textarea = screen.getByRole('textbox')
+    expect(textarea).toHaveClass('placeholder:text-slate-500')
+    expect(textarea).toHaveClass('text-slate-900')
   })
 
   it('updates a controlled value from user input', async () => {

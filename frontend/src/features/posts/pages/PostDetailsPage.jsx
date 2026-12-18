@@ -91,6 +91,7 @@ function PostDetailsPage() {
       <div>
         <Link to={ROUTES.FEED} className="text-sm font-semibold text-violet-700 hover:text-violet-900">← {t('Back to feed')}</Link>
       </div>
+      <h1 className="sr-only">{t('Post details')}</h1>
       {loading && <Card role="status" className="text-sm text-slate-500">{t('Loading post…')}</Card>}
       {!loading && error && !post && <Alert variant="danger" title={t('Post unavailable')}>{t(error)}</Alert>}
       {!loading && post && (

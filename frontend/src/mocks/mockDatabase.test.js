@@ -114,6 +114,59 @@ describe('mock database', () => {
     expect(Object.isFrozen(seedData.posts[0])).toBe(true)
   })
 
+  it('repairs detached notification creator references without deleting unrelated history', async () => {
+    const snapshot = await getMockDatabaseSnapshot()
+    snapshot.notifications.push({
+      id: 'notification-mock-11',
+      recipientId: 'student-1',
+      type: 'POST_CREATED',
+      itemType: 'POST',
+      itemId: 'deleted-association-post',
+      itemTitle: 'Historical Association post',
+      itemSummary: 'Historical snapshot remains available.',
+      creatorId: 'user-mock-1',
+      creatorName: 'Deleted Association',
+      creatorRole: 'Association',
+      message: 'Association Deleted Association created a post.',
+      href: null,
+      itemSnapshot: {
+        id: 'deleted-association-post',
+        title: 'Historical Association post',
+        summary: 'Historical snapshot remains available.',
+      },
+      createdAt: '2026-12-01T12:00:00.000Z',
+      readAt: null,
+    })
+    snapshot.notifications.push({
+      id: 'notification-unrelated-history',
+      recipientId: 'student-2',
+      type: 'EVENT_DELETED',
+      itemType: 'EVENT',
+      itemId: 'historical-event',
+      itemTitle: 'Historical event',
+      directorName: 'Dr. Nadia Alaoui',
+      message: 'The Director deleted a historical event.',
+      deletedAt: '2026-12-01T12:00:00.000Z',
+      createdAt: '2026-12-01T12:00:00.000Z',
+      readAt: null,
+    })
+    localStorage.setItem(MOCK_STORAGE_KEY, JSON.stringify({
+      version: 4,
+      database: snapshot,
+    }))
+
+    const repaired = await getMockDatabaseSnapshot()
+    const notification = repaired.notifications.find((item) => item.id === 'notification-mock-11')
+    expect(notification).toMatchObject({
+      recipientId: 'student-1',
+      creatorId: null,
+      creatorName: 'Deleted Association',
+      itemTitle: 'Historical Association post',
+      href: null,
+    })
+    expect(repaired.notifications.some((item) => item.recipientId === 'student-2')).toBe(true)
+  })
+
   it('requires every comment to reference exactly one existing Post or Class Issue', async () => {
     await transact((database) => {
       database.comments.push({
@@ -163,7 +216,7 @@ describe('mock database', () => {
   it('persists mutations in localStorage and reset restores the exact seed', async () => {
     await getMockDatabaseSnapshot()
     const stored = JSON.parse(localStorage.getItem(MOCK_STORAGE_KEY))
-    expect(stored.version).toBe(3)
+    expect(stored.version).toBe(4)
     stored.database.posts[0].content = 'Persisted edit'
     localStorage.setItem(MOCK_STORAGE_KEY, JSON.stringify(stored))
 
@@ -187,7 +240,7 @@ describe('mock database', () => {
 
     expect(migrated.posts[0].content).toBe('Keep this legacy post')
     expect(migrated.notifications).toEqual([])
-    expect(JSON.parse(localStorage.getItem(MOCK_STORAGE_KEY)).version).toBe(3)
+    expect(JSON.parse(localStorage.getItem(MOCK_STORAGE_KEY)).version).toBe(4)
   })
 
   it('migrates version 2 storage while preserving user data and reconciling event participation', async () => {
@@ -212,7 +265,7 @@ describe('mock database', () => {
       { participantCount: 1, participantAvatarIds: ['student-2'] },
       { participantCount: 1, participantAvatarIds: ['student-1'] },
     ])
-    expect(JSON.parse(localStorage.getItem(MOCK_STORAGE_KEY)).version).toBe(3)
+    expect(JSON.parse(localStorage.getItem(MOCK_STORAGE_KEY)).version).toBe(4)
   })
 
   it('rejects event participation counts or avatars that disagree with registrations', async () => {
@@ -227,6 +280,27 @@ describe('mock database', () => {
       participantCount: 1,
       participantAvatarIds: ['student-2'],
     })
+  })
+
+  it('validates optional event capacity and prevents registration counts from exceeding it', async () => {
+    await transact((database) => {
+      database.events.find((event) => event.id === 'event-1').maxParticipants = 1
+    })
+
+    await expect(transact((database) => {
+      database.events.find((event) => event.id === 'event-1').maxParticipants = 0
+    })).rejects.toMatchObject({ code: 'INVALID_DATABASE' })
+
+    await expect(transact((database) => {
+      const event = database.events.find((item) => item.id === 'event-1')
+      event.participantCount += 1
+      event.participantAvatarIds.push('student-1')
+      database.registrations.push({
+        id: 'registration-over-capacity',
+        eventId: event.id,
+        userId: 'student-1',
+      })
+    })).rejects.toMatchObject({ code: 'INVALID_DATABASE' })
   })
 
   it('reports corrupt persisted data and allows an explicit reset', async () => {

@@ -1,20 +1,51 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Alert, Button, Card, FileUpload, FormField, Input, Textarea } from '../../../components/ui'
 import { ROUTES } from '../../../constants/routes'
 import { USER_ROLES } from '../../../constants/roles'
 import { useAuth } from '../../../context/AuthContext'
 import { useTranslation } from '../../../context/PreferencesContext'
+import { getImageMimeType, validateImageContent } from '../../../utils/imageValidation'
 import * as eventsService from '../events.service'
 
 const MAX_IMAGE_SIZE = 2 * 1024 * 1024
+const INVALID_MAX_PARTICIPANTS = 'Maximum participants must be a positive whole number.'
+const CAPACITY_BELOW_REGISTRATIONS = 'Maximum participants cannot be below the current registration count.'
 
-function readImage(file) {
+function readImage(file, signal) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
-    reader.onerror = () => reject(new Error('The selected image could not be read.'))
-    reader.readAsDataURL(file)
+    const mimeType = getImageMimeType(file.name)
+    const cleanup = () => signal?.removeEventListener('abort', handleAbort)
+    const handleAbort = () => reader.abort()
+
+    reader.onload = () => {
+      cleanup()
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+      } else {
+        reject(new Error('The selected image could not be read. Choose another image.'))
+      }
+    }
+    reader.onerror = () => {
+      cleanup()
+      reject(new Error('The selected image could not be read. Choose another image.'))
+    }
+    reader.onabort = () => {
+      cleanup()
+      reject(new Error('The selected image could not be read. Choose another image.'))
+    }
+
+    if (signal?.aborted) {
+      reject(new Error('The selected image could not be read. Choose another image.'))
+      return
+    }
+    signal?.addEventListener('abort', handleAbort, { once: true })
+    if (!mimeType) {
+      reject(new Error('The selected image could not be processed. Choose another image.'))
+      return
+    }
+    reader.readAsDataURL(file.slice(0, file.size, mimeType))
   })
 }
 
@@ -34,25 +65,38 @@ function EventFormPage() {
   const [description, setDescription] = useState('')
   const [date, setDate] = useState('')
   const [location, setLocation] = useState('')
+  const [maxParticipants, setMaxParticipants] = useState('')
   const [imageUrl, setImageUrl] = useState(null)
   const [imageFile, setImageFile] = useState(null)
   const [imagePreview, setImagePreview] = useState('')
+  const [imageReadError, setImageReadError] = useState('')
+  const [imageBusy, setImageBusy] = useState(false)
   const [imageUploadKey, setImageUploadKey] = useState(0)
+  const maxParticipantsInputRef = useRef(null)
+  const imageBusyRef = useRef(false)
+  const imageValidationPendingRef = useRef(false)
+  const imageReadPendingRef = useRef(false)
+  const imageReadRequestRef = useRef(0)
+  const imageReadControllerRef = useRef(null)
   const [loading, setLoading] = useState(isEditing)
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
+  const [submitError, setSubmitError] = useState('')
+  const [maxParticipantsError, setMaxParticipantsError] = useState('')
   const [permissionDenied, setPermissionDenied] = useState(false)
   const associationId = currentUser?.associationId || currentUser?.id
 
   useEffect(() => {
     if (!isEditing) return undefined
     let active = true
+
     async function loadEvent() {
       try {
         const event = await eventsService.getById(eventId)
         if (!active) return
         if (!event) {
-          setError('This event could not be found.')
+          setPermissionDenied(false)
+          setLoadError('This event could not be found.')
           return
         }
         if (
@@ -61,17 +105,25 @@ function EventFormPage() {
           event.ownerId !== associationId
         ) {
           setPermissionDenied(true)
-          setError('You can only edit events published by your association.')
+          setLoadError('You can only edit events published by your association.')
           return
         }
+        setLoadError('')
+        setPermissionDenied(false)
+        setSubmitError('')
+        setMaxParticipantsError('')
         setTitle(event.title)
         setDescription(event.description)
         setDate(event.date.slice(0, 16))
         setLocation(event.location)
+        setMaxParticipants(event.maxParticipants ? String(event.maxParticipants) : '')
         setImageUrl(event.imageUrl || null)
         setImagePreview(event.imageUrl || '')
       } catch (loadError) {
-        if (active) setError(loadError.message || 'This event could not be loaded.')
+        if (active) {
+          setPermissionDenied(false)
+          setLoadError(loadError.message || 'This event could not be loaded.')
+        }
       } finally {
         if (active) setLoading(false)
       }
@@ -80,27 +132,80 @@ function EventFormPage() {
     return () => { active = false }
   }, [associationId, currentUser?.role, eventId, isEditing])
 
-  async function handleImageChange(files) {
-    const file = files[0] || null
-    setImageFile(file)
-    setError('')
-    if (!file) {
-      setImagePreview(imageUrl || '')
-      return
+  useEffect(() => () => {
+    imageReadRequestRef.current += 1
+    imageReadControllerRef.current?.abort()
+  }, [])
+
+  function updateImageBusy() {
+    imageBusyRef.current = imageValidationPendingRef.current || imageReadPendingRef.current
+    setImageBusy(imageBusyRef.current)
+  }
+
+  function handleImageValidationState(isValidating) {
+    imageValidationPendingRef.current = isValidating
+    if (isValidating) {
+      imageReadRequestRef.current += 1
+      imageReadControllerRef.current?.abort()
+      imageReadControllerRef.current = null
+      imageReadPendingRef.current = false
+      setImageFile(null)
+      setImagePreview('')
+      setImageReadError('')
     }
-    try {
-      setImagePreview(await readImage(file))
-    } catch (readError) {
+    updateImageBusy()
+  }
+
+  function handleImageChange(files) {
+    const file = files[0] || null
+    setSubmitError('')
+    setImageReadError('')
+    if (!file) {
+      imageReadRequestRef.current += 1
+      imageReadControllerRef.current?.abort()
+      imageReadControllerRef.current = null
+      imageReadPendingRef.current = false
       setImageFile(null)
       setImagePreview(imageUrl || '')
-      setError(readError.message)
+      updateImageBusy()
+      return
     }
+
+    const requestId = ++imageReadRequestRef.current
+    imageReadControllerRef.current?.abort()
+    const controller = new AbortController()
+    imageReadControllerRef.current = controller
+    imageReadPendingRef.current = true
+    setImageFile(file)
+    setImagePreview('')
+    updateImageBusy()
+
+    readImage(file, controller.signal).then((preview) => {
+      if (requestId !== imageReadRequestRef.current) return
+      setImagePreview(preview)
+    }).catch((readError) => {
+      if (requestId !== imageReadRequestRef.current) return
+      setImageFile(null)
+      setImagePreview('')
+      setImageReadError(t(readError.message || 'The selected image could not be read. Choose another image.'))
+    }).finally(() => {
+      if (requestId !== imageReadRequestRef.current) return
+      imageReadPendingRef.current = false
+      imageReadControllerRef.current = null
+      updateImageBusy()
+    })
   }
 
   function handleRemoveImage() {
+    imageReadRequestRef.current += 1
+    imageReadControllerRef.current?.abort()
+    imageReadControllerRef.current = null
+    imageReadPendingRef.current = false
+    setImageReadError('')
     setImageFile(null)
     setImageUrl(null)
     setImagePreview('')
+    updateImageBusy()
     setImageUploadKey((key) => key + 1)
   }
 
@@ -110,28 +215,41 @@ function EventFormPage() {
 
   async function handleSubmit(submitEvent) {
     submitEvent.preventDefault()
-    setError('')
+    setSubmitError('')
+    if (imageBusyRef.current) {
+      setSubmitError('Wait for image validation to finish.')
+      return
+    }
     if (!title.trim() || !description.trim() || !date || !location.trim()) {
-      setError('Complete the title, description, date and time, and location fields.')
+      setSubmitError('Complete the title, description, date and time, and location fields.')
       return
     }
     if (Number.isNaN(new Date(date).getTime()) || new Date(date).getTime() <= Date.now()) {
-      setError('Choose a valid date and time in the future.')
+      setSubmitError('Choose a valid date and time in the future.')
+      return
+    }
+    if (
+      maxParticipants.trim() &&
+      (!Number.isInteger(Number(maxParticipants)) || Number(maxParticipants) < 1)
+    ) {
+      setMaxParticipantsError(INVALID_MAX_PARTICIPANTS)
+      maxParticipantsInputRef.current?.focus()
       return
     }
     if (currentUser?.role !== USER_ROLES.ASSOCIATION || currentUser.isActive === false) {
-      setError('Only an active Association account can manage events.')
+      setSubmitError('Only an active Association account can manage events.')
       return
     }
 
     setSaving(true)
     try {
-      const nextImageUrl = imageFile ? await readImage(imageFile) : imageUrl
+      const nextImageUrl = imageFile ? imagePreview : imageUrl
       const data = {
         title: title.trim(),
         description: description.trim(),
         date,
         location: location.trim(),
+        maxParticipants: maxParticipants.trim() ? Number(maxParticipants) : null,
         imageUrl: nextImageUrl || null,
       }
       const savedEvent = isEditing
@@ -142,7 +260,15 @@ function EventFormPage() {
         state: { successMessage: isEditing ? 'Your event has been updated.' : 'Your event has been published.' },
       })
     } catch (saveError) {
-      setError(saveError.message || 'Your event could not be saved.')
+      if (
+        (saveError.code === 'VALIDATION_ERROR' && saveError.message === INVALID_MAX_PARTICIPANTS) ||
+        (saveError.code === 'CONFLICT' && saveError.message === CAPACITY_BELOW_REGISTRATIONS)
+      ) {
+        setMaxParticipantsError(saveError.message)
+        maxParticipantsInputRef.current?.focus()
+      } else {
+        setSubmitError(saveError.message || 'Your event could not be saved.')
+      }
     } finally {
       setSaving(false)
     }
@@ -172,12 +298,14 @@ function EventFormPage() {
 
       {loading ? (
         <Card role="status" className="text-sm text-slate-500">{t('Loading event…')}</Card>
-      ) : permissionDenied || (error && isEditing) ? (
-        <Alert variant="danger" title={t('Event unavailable')}>{t(error)}</Alert>
+      ) : permissionDenied ? (
+        <Alert variant="danger" title={t('Event unavailable')}>{t(loadError)}</Alert>
+      ) : loadError ? (
+        <Alert variant="danger" title={t('Event unavailable')}>{t(loadError)}</Alert>
       ) : (
         <Card padding="lg">
-          {error && <Alert variant="danger" className="mb-5">{t(error)}</Alert>}
-          <form onSubmit={handleSubmit} className="space-y-5" noValidate>
+          {submitError && <Alert variant="danger" className="mb-5">{t(submitError)}</Alert>}
+          <form onSubmit={handleSubmit} className="space-y-5" noValidate aria-busy={imageBusy}>
             <FormField label={t('Event title')} required>
               <Input
                 name="title"
@@ -221,6 +349,24 @@ function EventFormPage() {
                 />
               </FormField>
             </div>
+            <FormField
+              label={t('Maximum participants (optional)')}
+              helperText={t('Leave blank for no limit.')}
+              error={maxParticipantsError ? t(maxParticipantsError) : undefined}
+            >
+              <Input
+                ref={maxParticipantsInputRef}
+                type="number"
+                name="maxParticipants"
+                min="1"
+                step="1"
+                value={maxParticipants}
+                onChange={(inputEvent) => {
+                  setMaxParticipants(inputEvent.target.value)
+                  setMaxParticipantsError('')
+                }}
+              />
+            </FormField>
             {!imagePreview && (
               <FileUpload
                 key={imageUploadKey}
@@ -229,6 +375,9 @@ function EventFormPage() {
                 maxSize={MAX_IMAGE_SIZE}
                 files={imageFile ? [imageFile] : []}
                 onChange={handleImageChange}
+                validateFile={(file, options) => validateImageContent(file, t, options)}
+                onValidationStateChange={handleImageValidationState}
+                error={imageReadError}
                 helperText={t('PNG, JPG, or WebP up to 2 MB.')}
               />
             )}
@@ -266,7 +415,7 @@ function EventFormPage() {
               >
                 {t('Cancel')}
               </Link>
-              <Button type="submit" isLoading={saving}>
+              <Button type="submit" isLoading={saving} disabled={imageBusy}>
                 {t(isEditing ? 'Save changes' : 'Publish event')}
               </Button>
             </div>

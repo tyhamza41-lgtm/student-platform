@@ -463,6 +463,7 @@ function IssueDetailsPage({ directorMode = false }) {
         title={t('Delete this comment?')}
         message={t('This comment will be permanently removed.')}
         confirmText={t('Delete comment')}
+        cancelText={t('Cancel')}
         isLoading={deletingComment}
       />
       <ConfirmDialog
@@ -476,6 +477,7 @@ function IssueDetailsPage({ directorMode = false }) {
             ? t('Delete “{title}”? Associated comments will be removed and platform users will be notified.', { title: issue.title })
             : ''}
         confirmText={t('Delete issue')}
+        cancelText={t('Cancel')}
         isLoading={deletingIssue}
       />
     </div>

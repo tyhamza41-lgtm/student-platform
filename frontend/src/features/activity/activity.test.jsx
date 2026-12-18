@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router'
 import { AuthProvider, useAuth } from '../../context/AuthContext'
+import { PreferencesProvider, PREFERENCES_STORAGE_KEY } from '../../context/PreferencesContext'
 import { resetMockDatabase, transact } from '../../mocks/mockDatabase'
 import { users as authUsers } from '../../../tests/auth-fixtures'
 import { AuthSession } from '../../../tests/auth-test-utils'
@@ -20,7 +21,8 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderActivityPage(user) {
+async function renderActivityPage(user, { language = 'en', theme = 'light' } = {}) {
+  localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ language, theme }))
   const router = createMemoryRouter([
     { path: '/my-activity', element: <MyActivityPage /> },
     { path: '/posts/:postId', element: <h1>Post destination</h1> },
@@ -29,11 +31,13 @@ async function renderActivityPage(user) {
   ], { initialEntries: ['/my-activity'] })
 
   const view = render(
-    <AuthProvider>
-      <AuthSession user={user}>
-        <RouterProvider router={router} />
-      </AuthSession>
-    </AuthProvider>,
+    <PreferencesProvider>
+      <AuthProvider>
+        <AuthSession user={user}>
+          <RouterProvider router={router} />
+        </AuthSession>
+      </AuthProvider>
+    </PreferencesProvider>,
   )
   await userEvent.setup().click(
     screen.getByRole('button', { name: 'Initialize authenticated fixture' }),
@@ -55,6 +59,39 @@ function ActivityAccountSwitcher() {
 }
 
 describe('My Activity page', () => {
+  it('uses grammatically correct singular count and related-content text in French', async () => {
+    vi.spyOn(activityService, 'getMyActivity').mockResolvedValue({
+      activities: [{
+        id: 'activity-single',
+        kind: 'post',
+        title: 'Published a post',
+        occurredAt: '2026-01-15T10:00:00.000Z',
+        relatedTitle: 'Campus announcement',
+        relatedType: 'Post',
+        href: '/posts/post-1',
+      }],
+      categories: [],
+    })
+    await renderActivityPage(authUsers.student, { language: 'fr' })
+
+    expect(await screen.findByText('1 activité enregistrée')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Voir le contenu associé : Publication' }))
+      .toHaveAttribute('href', '/posts/post-1')
+  })
+
+  it('uses French plural agreement for multiple activities', async () => {
+    vi.spyOn(activityService, 'getMyActivity').mockResolvedValue({
+      activities: [
+        { id: 'activity-one', kind: 'post', title: 'Published a post' },
+        { id: 'activity-two', kind: 'comment', title: 'Commented on a post' },
+      ],
+      categories: [],
+    })
+    await renderActivityPage(authUsers.student, { language: 'fr' })
+
+    expect(await screen.findByText('2 activités enregistrées')).toBeInTheDocument()
+  })
+
   it.each([
     ['student', authUsers.student, ['Comments', 'Reactions', 'Events'], ['Posts', 'Class Issues']],
     ['representative', authUsers.representative, ['Posts', 'Comments', 'Reactions', 'Events', 'Class Issues'], []],

@@ -181,13 +181,13 @@ export const NAVIGATION_CONFIG = {
       label: 'Dashboard',
       path: ROUTES.DIRECTOR.DASHBOARD,
       icon: 'layout-dashboard',
-      mobilePrimary: false,
+      mobilePrimary: true,
     },
     {
       label: 'Feed / Posts',
       path: ROUTES.FEED,
       icon: 'house',
-      mobilePrimary: true,
+      mobilePrimary: false,
     },
     {
       label: 'Create Post',
@@ -280,6 +280,10 @@ export function getMobileNavigationItems(user) {
   const primaries = items.filter((item) => item.mobilePrimary)
   const maxItems = 4
   return primaries.length > 0 ? primaries.slice(0, maxItems) : items.slice(0, maxItems)
+}
+
+export function getMobileMoreNavigationItems(user) {
+  return getNavigationItems(user).filter((item) => !item.mobilePrimary)
 }
 
 // Alias for backwards compatibility

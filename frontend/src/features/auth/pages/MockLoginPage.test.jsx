@@ -1,169 +1,295 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
-import { AuthProvider, useAuth } from '../../../context/AuthContext'
-import { MOCK_AUTH_SESSION_KEY } from '../auth.service'
-import { resetMockDatabase } from '../../../mocks/mockDatabase'
-import * as profilesService from '../../profiles/profiles.service'
+import { MemoryRouter, Route, Routes } from 'react-router'
+import { AuthProvider } from '../../../context/AuthContext'
+import { PreferencesProvider, usePreferences } from '../../../context/PreferencesContext'
+import { getMockDatabaseSnapshot, resetMockDatabase } from '../../../mocks/mockDatabase'
 import MockLoginPage from './MockLoginPage'
+import * as authService from '../auth.service'
+import * as directorService from '../../director/director.service'
+import StudentRegistrationPage from './StudentRegistrationPage'
+import * as profilesService from '../../profiles/profiles.service'
 
 beforeEach(async () => {
   localStorage.clear()
+  document.documentElement.lang = 'en'
+  document.documentElement.dir = 'ltr'
+  document.documentElement.dataset.theme = 'light'
   await resetMockDatabase()
 })
 
-function FeedPreview() {
-  const { currentUser } = useAuth()
-  const { logout } = useAuth()
-  const navigate = useNavigate()
-
-  if (!currentUser) return null
-
+function LanguageTestControls() {
+  const { setLanguage } = usePreferences()
   return (
-    <>
-      <h1>{currentUser.role === 'DIRECTOR' ? 'Director dashboard preview' : 'Account preview'}</h1>
-      <p>{currentUser.id}</p>
-      <p>{currentUser.name}</p>
-      <p>{currentUser.role}</p>
-      <p>{currentUser.classId}</p>
-      <p>{currentUser.email}</p>
-      <img src={currentUser.avatarUrl} alt="Signed-in account avatar" />
-      <button
-        type="button"
-        onClick={() => {
-          logout()
-          navigate('/login')
-        }}
-      >
-        Sign out
-      </button>
-    </>
+    <div>
+      <button type="button" onClick={() => setLanguage('en')}>Use English</button>
+      <button type="button" onClick={() => setLanguage('fr')}>Use French</button>
+      <button type="button" onClick={() => setLanguage('ar')}>Use Arabic</button>
+    </div>
   )
 }
 
-function renderLogin() {
+function renderLogin(initialRoute = '/login', { languageControls = false } = {}) {
   render(
-    <MemoryRouter initialEntries={['/login']}>
-      <AuthProvider>
-        <Routes>
-          <Route path="/login" element={<MockLoginPage />} />
-          <Route path="/feed" element={<FeedPreview />} />
-          <Route path="/director/dashboard" element={<FeedPreview />} />
-        </Routes>
-      </AuthProvider>
-    </MemoryRouter>,
+    <PreferencesProvider>
+      <MemoryRouter initialEntries={[initialRoute]}>
+        <AuthProvider>
+          {languageControls && <LanguageTestControls />}
+          <Routes>
+            <Route path="/login" element={<MockLoginPage />} />
+            <Route path="/register" element={<StudentRegistrationPage />} />
+            <Route path="/feed" element={<h1>Student feed</h1>} />
+            <Route path="/director/dashboard" element={<h1>Director dashboard</h1>} />
+            <Route path="/association/change-password" element={<h1>Change password</h1>} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>
+    </PreferencesProvider>,
   )
 }
 
-describe('MockLoginPage', () => {
-  it('renders seeded accounts for students, representatives, associations, and the Director', async () => {
-    renderLogin()
-
-    expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
-    expect(screen.getByText('Development only')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: /Sam Student/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Omar Benali.*Active Representative \(Student\)/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Bureau des Arts.*Association/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Club Innovation & Technologies.*Association/i })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Dr\. Nadia Alaoui.*Director/i })).toBeInTheDocument()
-  })
-
-  it('signs in a mock student through AuthContext and opens the feed', async () => {
+describe('credential login', () => {
+  it('signs in a seeded Student by email and password', async () => {
     const user = userEvent.setup()
     renderLogin()
-
-    await user.click(await screen.findByRole('button', { name: /Sam Student/i }))
-
-    expect(await screen.findByRole('heading', { name: 'Account preview' })).toBeInTheDocument()
-    expect(screen.getByText('student-1')).toBeInTheDocument()
-    expect(screen.getByText('STUDENT')).toBeInTheDocument()
-    expect(localStorage.getItem(MOCK_AUTH_SESSION_KEY)).toBe('student-1')
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'sam@studentplatform.ma')
+    await user.type(document.querySelector('#login-password'), 'Password123!')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { name: 'Student feed' })).toBeInTheDocument()
   })
 
-  it('keeps an active Representative authenticated as a Student', async () => {
+  it('signs in the Director by role-derived routing', async () => {
     const user = userEvent.setup()
     renderLogin()
-
-    await user.click(await screen.findByRole('button', { name: /Omar Benali.*Active Representative \(Student\)/i }))
-
-    expect(await screen.findByText('representative-1')).toBeInTheDocument()
-    expect(screen.getByText('STUDENT')).toBeInTheDocument()
-    expect(screen.getByText('class-ginf-2')).toBeInTheDocument()
-    expect(localStorage.getItem(MOCK_AUTH_SESSION_KEY)).toBe('representative-1')
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'direction@studentplatform.ma')
+    await user.type(document.querySelector('#login-password'), 'Password123!')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { name: 'Director dashboard' })).toBeInTheDocument()
   })
 
-  it('authenticates the selected Association using its canonical persisted identity', async () => {
+  it('rejects invalid credentials', async () => {
     const user = userEvent.setup()
     renderLogin()
-
-    await user.click(await screen.findByRole('button', { name: /Bureau des Arts.*Association/i }))
-
-    expect(await screen.findByRole('heading', { name: 'Account preview' })).toBeInTheDocument()
-    expect(screen.getByText('association-1')).toBeInTheDocument()
-    expect(screen.getByText('ASSOCIATION')).toBeInTheDocument()
-    expect(screen.getByText('arts@studentplatform.ma')).toBeInTheDocument()
-    expect(localStorage.getItem(MOCK_AUTH_SESSION_KEY)).toBe('association-1')
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'sam@studentplatform.ma')
+    await user.type(document.querySelector('#login-password'), 'wrong-password')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Invalid email or password')
   })
 
-  it('authenticates the selected Director and lands on the Director dashboard', async () => {
+  it('requires a dynamically loaded class and automatically authenticates a successful registration', async () => {
     const user = userEvent.setup()
-    renderLogin()
+    renderLogin('/register')
 
-    await user.click(await screen.findByRole('button', { name: /Dr\. Nadia Alaoui.*Director/i }))
+    const classSelect = document.getElementById('register-class')
+    await waitFor(() => expect(classSelect).toBeEnabled())
+    expect(classSelect).toHaveAttribute('aria-required', 'true')
+    await user.click(classSelect)
+    expect(within(screen.getByRole('listbox')).getByRole('option', {
+      name: /GINF 2 — Génie Informatique/,
+    })).toBeInTheDocument()
+    await user.keyboard('{Escape}')
 
-    expect(await screen.findByRole('heading', { name: 'Director dashboard preview' })).toBeInTheDocument()
-    expect(screen.getByText('director-1')).toBeInTheDocument()
-    expect(screen.getByText('DIRECTOR')).toBeInTheDocument()
-    expect(screen.getByText('direction@studentplatform.ma')).toBeInTheDocument()
-    expect(localStorage.getItem(MOCK_AUTH_SESSION_KEY)).toBe('director-1')
+    await user.type(screen.getByRole('textbox', { name: 'Full name' }), 'Registered Browser Student')
+    await user.type(screen.getByRole('textbox', { name: 'Email address' }), 'browser.registered@studentplatform.ma')
+    await user.type(document.querySelector('#register-password'), 'Browser123!')
+    await user.type(document.querySelector('#register-confirm-password'), 'Browser123!')
+
+    await user.click(screen.getByRole('button', { name: 'Create my account' }))
+    expect(classSelect).toHaveAttribute('aria-invalid', 'true')
+    expect(localStorage.getItem(authService.MOCK_AUTH_SESSION_KEY)).toBeNull()
+    const classError = screen.getByRole('alert')
+    expect(classError).toHaveTextContent('Class / Group selection is required.')
+    expect(document.activeElement).toHaveAttribute('aria-invalid', 'true')
+    expect(document.activeElement).toHaveAttribute('aria-describedby', 'register-class-error')
+
+    await user.click(classSelect)
+    await user.click(within(screen.getByRole('listbox')).getByRole('option', {
+      name: 'GINF 2 — Génie Informatique',
+    }))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(classSelect).toHaveAttribute('aria-invalid', 'false')
+    expect(classSelect).not.toHaveAttribute('aria-describedby')
+    await user.click(screen.getByRole('button', { name: 'Create my account' }))
+
+    expect(await screen.findByRole('heading', { name: 'Student feed' })).toBeInTheDocument()
+    const snapshot = await getMockDatabaseSnapshot()
+    const registered = snapshot.users.find((account) => account.email === 'browser.registered@studentplatform.ma')
+    expect(registered).toMatchObject({ role: 'STUDENT', classId: 'class-ginf-2' })
+    expect(localStorage.getItem(authService.MOCK_AUTH_SESSION_KEY)).toBe(registered.id)
+    await expect(authService.restoreMockSession()).resolves.toMatchObject({
+      id: registered.id,
+      classId: 'class-ginf-2',
+    })
+    await expect(profilesService.getById(registered.id)).resolves.toMatchObject({
+      classId: 'class-ginf-2',
+      classGroup: { id: 'class-ginf-2', name: 'GINF 2 — Génie Informatique' },
+    })
   })
 
-  it('clears the previous account identity when switching Association, Director, and Student', async () => {
-    const user = userEvent.setup()
-    renderLogin()
+  it('updates Login copy and errors when switching between English, French, and Arabic', async () => {
+      const user = userEvent.setup()
+      renderLogin('/login', { languageControls: true })
 
-    await user.click(await screen.findByRole('button', { name: /Bureau des Arts.*Association/i }))
-    expect(await screen.findByText('association-1')).toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Signed-in account avatar' }))
-      .toHaveAttribute('src', expect.stringContaining('photo-1529156069898'))
+      expect(screen.getByRole('heading', { name: 'Login' })).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Email address' })).toHaveAttribute(
+        'placeholder',
+        'Email address',
+      )
 
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
-    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
-    expect(localStorage.getItem(MOCK_AUTH_SESSION_KEY)).toBeNull()
+      await user.click(screen.getByRole('button', { name: 'Use French' }))
+      expect(document.documentElement.lang).toBe('fr')
+      expect(document.documentElement.dir).toBe('ltr')
+      expect(screen.getByRole('heading', { name: 'Connexion' })).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Adresse email' })).toHaveAttribute(
+        'placeholder',
+        'Adresse email',
+      )
 
-    await user.click(screen.getByRole('button', { name: /Dr\. Nadia Alaoui.*Director/i }))
-    expect(await screen.findByText('director-1')).toBeInTheDocument()
-    expect(screen.queryByText('arts@studentplatform.ma')).not.toBeInTheDocument()
-    expect(screen.getByRole('img', { name: 'Signed-in account avatar' }))
-      .toHaveAttribute('src', expect.stringContaining('photo-1573496359142'))
+      await user.click(screen.getByRole('button', { name: 'Use Arabic' }))
+      expect(document.documentElement.lang).toBe('ar')
+      expect(document.documentElement.dir).toBe('rtl')
+      expect(screen.getByRole('heading', { name: 'تسجيل الدخول' })).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'عنوان البريد الإلكتروني' })).toHaveAttribute(
+        'placeholder',
+        'عنوان البريد الإلكتروني',
+      )
+      expect(screen.getByPlaceholderText('كلمة المرور')).toHaveAttribute('dir', 'auto')
+      expect(screen.getByRole('button', { name: 'إظهار كلمة المرور' })).toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
-    await user.click(await screen.findByRole('button', { name: /Sam Student/i }))
-    expect(await screen.findByText('student-1')).toBeInTheDocument()
-    expect(screen.getByText('STUDENT')).toBeInTheDocument()
-    expect(screen.queryByText('direction@studentplatform.ma')).not.toBeInTheDocument()
-    expect(localStorage.getItem(MOCK_AUTH_SESSION_KEY)).toBe('student-1')
+      await user.type(screen.getByRole('textbox', { name: 'عنوان البريد الإلكتروني' }), 'bad@example.test')
+      await user.type(document.querySelector('#login-password'), 'wrong-password')
+      await user.click(screen.getByRole('button', { name: 'تسجيل الدخول' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('البريد الإلكتروني أو كلمة المرور غير صحيحة.')
+    })
+
+  it('translates Student Registration fields, helper states, and validation while switching languages', async () => {
+      const user = userEvent.setup()
+      renderLogin('/register', { languageControls: true })
+
+      expect(await screen.findByRole('heading', { name: 'Create an account' })).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Full name' })).toBeInTheDocument()
+
+      await user.click(screen.getByRole('button', { name: 'Use French' }))
+      expect(document.documentElement.lang).toBe('fr')
+      expect(document.documentElement.dir).toBe('ltr')
+      expect(screen.getByRole('heading', { name: 'Créer un compte' })).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'Nom complet' })).toBeInTheDocument()
+      expect(screen.getAllByRole('combobox', { name: 'Classe / Groupe' })).toHaveLength(2)
+
+      await user.click(screen.getByRole('button', { name: 'Use Arabic' }))
+      expect(document.documentElement.lang).toBe('ar')
+      expect(document.documentElement.dir).toBe('rtl')
+      expect(screen.getByRole('heading', { name: 'إنشاء حساب' })).toBeInTheDocument()
+      expect(screen.getByRole('textbox', { name: 'الاسم الكامل' })).toHaveAttribute('dir', 'auto')
+      const classSelect = document.getElementById('register-class')
+      await user.type(screen.getByRole('textbox', { name: 'الاسم الكامل' }), 'Nadia Student')
+      const email = screen.getByRole('textbox', { name: 'عنوان البريد الإلكتروني' })
+      await user.type(email, 'sam@studentplatform.ma')
+      await user.type(document.querySelector('#register-password'), 'Password123!')
+      await user.type(document.querySelector('#register-confirm-password'), 'Password123!')
+      await user.click(screen.getByRole('button', { name: 'إنشاء حسابي' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('اختيار الشعبة / المجموعة مطلوب.')
+      expect(document.activeElement).toHaveAttribute('aria-invalid', 'true')
+      expect(document.activeElement).toHaveAttribute('aria-describedby', 'register-class-error')
+      expect(classSelect).toHaveAttribute('aria-invalid', 'true')
+
+      await user.click(classSelect)
+      const classListbox = screen.getByRole('listbox', { name: 'الشعبة / المجموعة' })
+      const ginfOption = within(classListbox).getByRole('option', {
+        name: 'GINF 2 — Génie Informatique',
+      })
+      expect(ginfOption).toBeInTheDocument()
+      await user.click(ginfOption)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(classSelect).toHaveAttribute('aria-invalid', 'false')
+    expect(classSelect).not.toHaveAttribute('aria-describedby')
+      await user.click(screen.getByRole('button', { name: 'إنشاء حسابي' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        'عنوان البريد الإلكتروني «sam@studentplatform.ma» مستخدم بالفعل.',
+      )
   })
 
-  it('uses the saved local profile picture instead of the seed photo after sign-in', async () => {
-    const savedPhoto = 'data:image/jpeg;base64,profile-photo'
-    await profilesService.update('student-1', { avatarUrl: savedPhoto }, 'student-1')
-    const user = userEvent.setup()
-    renderLogin()
+  it('announces a missing class and focuses the selector in French LTR', async () => {
+  const user = userEvent.setup()
+  renderLogin('/register', { languageControls: true })
 
-    await user.click(await screen.findByRole('button', { name: /Sam Student/i }))
+  await user.click(screen.getByRole('button', { name: 'Use French' }))
+  expect(document.documentElement.lang).toBe('fr')
+  expect(document.documentElement.dir).toBe('ltr')
+  await user.type(screen.getByRole('textbox', { name: 'Nom complet' }), 'French Validation')
+  await user.type(screen.getByRole('textbox', { name: 'Adresse email' }), 'french.validation@example.test')
+  await user.type(document.querySelector('#register-password'), 'French123!')
+  await user.type(document.querySelector('#register-confirm-password'), 'French123!')
 
-    expect(await screen.findByRole('img', { name: 'Signed-in account avatar' }))
-      .toHaveAttribute('src', savedPhoto)
+  await user.click(screen.getByRole('button', { name: 'Créer mon compte' }))
+
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'La sélection d’une classe / d’un groupe est obligatoire.',
+  )
+  expect(document.activeElement).toHaveAttribute('aria-invalid', 'true')
+  expect(document.activeElement).toHaveAttribute('aria-describedby', 'register-class-error')
   })
 
-  it('shows the latest persisted picture in account switching options', async () => {
-    const savedPhoto = 'data:image/jpeg;base64,latest-account-photo'
-    await profilesService.update('student-1', { avatarUrl: savedPhoto }, 'student-1')
-    renderLogin()
+  it('supports Student registration and the Association temporary-password lifecycle', async () => {
+    const student = await authService.registerStudent({
+      name: 'Registered Student',
+      email: 'registered@studentplatform.ma',
+      password: 'Student123!',
+      confirmPassword: 'Student123!',
+      classId: 'class-ginf-2',
+    })
+    expect(student).toMatchObject({ role: 'STUDENT', classId: 'class-ginf-2' })
+    await expect(authService.authenticate(student.email, 'Student123!')).resolves.toMatchObject({ id: student.id })
 
-    const accountButton = await screen.findByRole('button', { name: /Sam Student/i })
-    expect(accountButton.querySelector('img')).toHaveAttribute('src', savedPhoto)
+    const association = await directorService.createAssociation({
+      name: 'Temporary Club',
+      email: 'temporary.club@studentplatform.ma',
+      password: 'Temp1234!',
+      confirmPassword: 'Temp1234!',
+      description: '',
+    }, 'director-1')
+    const snapshot = await getMockDatabaseSnapshot()
+    const account = snapshot.users.find((user) => user.associationId === association.id)
+    expect(account).toMatchObject({ mustChangePassword: true, isActive: true })
+    await expect(authService.authenticate(account.email, 'Temp1234!')).resolves.toMatchObject({ mustChangePassword: true })
+    await authService.changePassword(account.id, 'Temp1234!', 'Changed123!', 'Changed123!')
+    await expect(authService.authenticate(account.email, 'Changed123!')).resolves.toMatchObject({ mustChangePassword: false })
+  })
+
+  it('persists and restores the mock session and rejects duplicate or invalid registration data', async () => {
+    const student = await authService.registerStudent({
+      name: 'Persisted Student',
+      email: 'persisted.student@studentplatform.ma',
+      password: 'Persist123!',
+      confirmPassword: 'Persist123!',
+      classId: 'class-ginf-2',
+    })
+    authService.persistMockSession(student.id)
+    expect(localStorage.getItem(authService.MOCK_AUTH_SESSION_KEY)).toBe(student.id)
+    await expect(authService.restoreMockSession()).resolves.toMatchObject({ id: student.id })
+
+    await expect(authService.registerStudent({
+      name: 'Duplicate Student',
+      email: 'persisted.student@studentplatform.ma',
+      password: 'Duplicate123!',
+      confirmPassword: 'Duplicate123!',
+      classId: 'class-ginf-2',
+    })).rejects.toMatchObject({ code: 'CONFLICT' })
+
+    await expect(authService.registerStudent({
+      name: 'Missing Class Student',
+      email: 'missing.class@studentplatform.ma',
+      password: 'Missing123!',
+      confirmPassword: 'Missing123!',
+    })).rejects.toMatchObject({ code: 'VALIDATION_ERROR' })
+
+    await expect(authService.registerStudent({
+      name: 'Invalid Class Student',
+      email: 'invalid.class@studentplatform.ma',
+      password: 'Invalid123!',
+      confirmPassword: 'Invalid123!',
+      classId: 'missing-class',
+    })).rejects.toMatchObject({ code: 'NOT_FOUND' })
   })
 })

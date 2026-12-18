@@ -5,13 +5,15 @@ import { USER_ROLES } from '../constants/roles'
 import { useAuth } from '../context/AuthContext'
 
 function getRoleHomeRoute(user) {
-  return user?.role === USER_ROLES.DIRECTOR
-    ? ROUTES.DIRECTOR.DASHBOARD
-    : ROUTES.FEED
+  if (user?.role === USER_ROLES.DIRECTOR) return ROUTES.DIRECTOR.DASHBOARD
+  if (user?.role === USER_ROLES.ASSOCIATION) {
+    return user.mustChangePassword ? ROUTES.ASSOCIATION.CHANGE_PASSWORD : ROUTES.FEED
+  }
+  return ROUTES.FEED
 }
 
 export function RequireAuth({ children }) {
-  const { isAuthenticated, isInitializing } = useAuth()
+  const { currentUser, isAuthenticated, isInitializing } = useAuth()
   const location = useLocation()
 
   if (isInitializing) {
@@ -26,6 +28,14 @@ export function RequireAuth({ children }) {
         state={{ from: location }}
       />
     )
+  }
+
+  if (
+    currentUser?.role === USER_ROLES.ASSOCIATION &&
+    currentUser?.mustChangePassword === true &&
+    location.pathname !== ROUTES.ASSOCIATION.CHANGE_PASSWORD
+  ) {
+    return <Navigate to={ROUTES.ASSOCIATION.CHANGE_PASSWORD} replace />
   }
 
   return children ?? <Outlet />

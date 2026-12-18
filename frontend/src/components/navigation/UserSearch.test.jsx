@@ -26,6 +26,14 @@ function renderSearch() {
 }
 
 describe('UserSearch', () => {
+  it('uses the higher-contrast placeholder style for the shared header search', () => {
+    renderSearch()
+
+    expect(screen.getByRole('combobox', { name: 'Search people' })).toHaveClass(
+      'placeholder:text-slate-500',
+    )
+  })
+
   it.each([
     ['student', 'Hamza', 'Student'],
     ['director', 'Nadia', 'Director'],

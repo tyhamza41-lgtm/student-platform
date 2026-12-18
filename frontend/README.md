@@ -54,7 +54,7 @@ npm run dev
 
 Open the local URL printed by Vite in the terminal. The Vite configuration does not override the development server port, so the usual address is [`http://localhost:5173`](http://localhost:5173).
 
-In development, the sign-in page offers seeded mock accounts to preview role-specific experiences. This is not a real authentication flow.
+In development, sign in with the email and password of a seeded mock account to preview role-specific experiences, or use the registration page to create a student mock account. Neither is a real authentication flow.
 
 ## Available Commands
 
@@ -146,8 +146,8 @@ The frontend contains a `src/services/` directory, but feature workflows current
 
 - **Mock persistence only:** `localStorage` is local to the browser profile/device, can be inspected or changed by the user, and is not a secure database.
 - **No production backend:** No server API or application database is connected to this frontend.
-- **No real authentication:** The seeded account selector is development-only; client route guards and service checks are not a server-side security boundary.
-- **Registration is incomplete:** The account registration route is a placeholder.
+- **No real authentication:** Seeded mock credentials are development-only; client route guards and service checks are not a server-side security boundary.
+- **Registration is mock-only:** Student registration creates a browser-local mock account; Association accounts are managed through the Director workflow. There is no backend registration or real authentication.
 - **Image storage is prototype-only:** User-supplied profile, post, and event images are handled in the browser and saved with mock records, not in secure server-side storage.
 - **Translations are partial:** English, French, and Arabic are available, but untranslated strings fall back to English.
 

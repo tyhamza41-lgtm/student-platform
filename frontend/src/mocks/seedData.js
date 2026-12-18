@@ -39,6 +39,8 @@ const data = {
       role: USER_ROLES.STUDENT,
       classId: 'class-ginf-2',
       isActive: true,
+      password: 'Password123!',
+      mustChangePassword: false,
       avatarUrl: image('photo-1500648767791-00dcc994a43e'),
     },
     {
@@ -105,6 +107,8 @@ const data = {
       role: USER_ROLES.ASSOCIATION,
       associationId: 'association-2',
       isActive: true,
+      password: 'Password123!',
+      mustChangePassword: false,
       avatarUrl: image('photo-1519389950473-47ba0277781c'),
     },
     {
@@ -113,6 +117,8 @@ const data = {
       email: 'direction@studentplatform.ma',
       role: USER_ROLES.DIRECTOR,
       isActive: true,
+      password: 'Password123!',
+      mustChangePassword: false,
       avatarUrl: image('photo-1573496359142-b8d87734a5a2'),
     },
     {
@@ -122,6 +128,8 @@ const data = {
       role: USER_ROLES.ASSOCIATION,
       associationId: 'association-1',
       isActive: true,
+      password: 'Password123!',
+      mustChangePassword: false,
       avatarUrl: image('photo-1529156069898-49953e39b3ac'),
     },
   ],
@@ -288,6 +296,16 @@ const data = {
   ],
   notifications: [],
   idCounters: {},
+}
+
+for (const user of data.users) {
+  if (typeof user.password !== 'string') user.password = 'Password123!'
+  if (typeof user.mustChangePassword !== 'boolean') user.mustChangePassword = false
+}
+for (const association of data.associations) {
+  if (association.accountUserId && !association.userId) {
+    association.userId = association.accountUserId
+  }
 }
 
 function freezeRecursively(value) {

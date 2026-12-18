@@ -130,7 +130,10 @@ function StudentsPage() {
       ) : !error && visibleUsers.length === 0 ? (
         <Card><EmptyState title={t('No users found')} description={t('Try a different search or user type filter.')} /></Card>
       ) : !error && (
-        <Table aria-label={t('User accounts')}>
+        <Table
+          aria-label={t('User accounts')}
+          scrollHint={t('Scroll horizontally to see more columns')}
+        >
           <Table.Header>
             <Table.Row>
               <Table.Head>{t('User')}</Table.Head>

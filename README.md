@@ -37,7 +37,7 @@ The current implementation focuses on role-specific frontend workflows and a reu
 | Language, direction, and theme | Offers English, French, and Arabic preferences. Arabic sets RTL direction; other languages use LTR. Light and dark themes are available. Preferences are saved on the device. | All users of the device |
 | Responsive navigation | Uses a desktop sidebar and mobile navigation/actions within the shared application shell. | All signed-in users |
 
-Some translations fall back to English when a string has no French or Arabic entry. The sign-in screen is a development-only mock account selector; account registration remains a placeholder.
+Some translations fall back to English when a string has no French or Arabic entry. The sign-in page accepts credentials for seeded mock accounts, and students can create a student account through the mock registration flow. Neither provides real authentication or backend persistence.
 
 ## User Roles and Permissions
 
@@ -172,7 +172,7 @@ npm ci
 npm run dev
 ```
 
-Vite prints the local URL when the server starts (normally `http://localhost:5173`). In development, the sign-in page lets you select a seeded mock account to explore the role-specific UI.
+Vite prints the local URL when the server starts (normally `http://localhost:5173`). Use the email and password of a seeded mock account to explore its role-specific UI, or create a student account through the registration page.
 
 ### Run tests and quality checks
 
@@ -233,7 +233,7 @@ The existing suite covers UI components, authentication and route guards, featur
 - Define application database models and migrations, then connect the frontend services to persistent server-side storage.
 - Implement real authentication and enforce authorization on the server.
 - Move profile, post, and event image storage to an appropriate secure service.
-- Complete account registration and expand automated integration/end-to-end coverage.
+- Add API-backed account registration and expand automated integration/end-to-end coverage.
 
 The design documents under [`docs/`](docs/) are initial planning material and include placeholders; they may not describe the current frontend implementation. The source code is the authoritative reference for current behavior:
 

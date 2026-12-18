@@ -53,6 +53,14 @@ function assertEventImageUrl(value) {
   }
 }
 
+function validateMaxParticipants(value) {
+  if (value === undefined || value === null || value === '') return null
+  if (!Number.isInteger(value) || value < 1) {
+    throw new MockDataError('VALIDATION_ERROR', 'Maximum participants must be a positive whole number.')
+  }
+  return value
+}
+
 export async function getAll(filters = {}) {
   const database = await getMockDatabaseSnapshot()
   return database.events.filter((event) => (
@@ -75,12 +83,13 @@ export async function getMyRegistrations(userId) {
 }
 
 export async function create(data, actorId) {
-  assertOnlyFields(data, ['title', 'description', 'date', 'location', 'imageUrl'], 'Event creation')
+  assertOnlyFields(data, ['title', 'description', 'date', 'location', 'imageUrl', 'maxParticipants'], 'Event creation')
   assertText(data?.title, 'Event title', { maxLength: 180 })
   assertText(data?.description, 'Event description')
   assertText(data?.location, 'Event location', { maxLength: 240 })
   validateEventDate(data?.date)
   assertEventImageUrl(data.imageUrl)
+  const maxParticipants = validateMaxParticipants(data.maxParticipants)
   const createdEvent = await transact((database, createId) => {
     const actor = requireActor(
       database,
@@ -99,6 +108,7 @@ export async function create(data, actorId) {
       location: data.location.trim(),
       description: data.description.trim(),
       imageUrl: data.imageUrl || null,
+      maxParticipants,
       participantCount: 0,
       participantAvatarIds: [],
       status: 'PUBLISHED',
@@ -126,18 +136,28 @@ export async function create(data, actorId) {
 }
 
 export async function update(id, data, actorId) {
-  assertOnlyFields(data, ['title', 'description', 'location', 'date', 'status', 'imageUrl'], 'Event update')
+  assertOnlyFields(data, ['title', 'description', 'location', 'date', 'status', 'imageUrl', 'maxParticipants'], 'Event update')
   if (Object.hasOwn(data, 'title')) assertText(data.title, 'Event title', { maxLength: 180 })
   if (Object.hasOwn(data, 'description')) assertText(data.description, 'Event description')
   if (Object.hasOwn(data, 'location')) assertText(data.location, 'Event location', { maxLength: 240 })
   if (Object.hasOwn(data, 'date')) validateEventDate(data.date)
   if (Object.hasOwn(data, 'imageUrl')) assertEventImageUrl(data.imageUrl)
+  const maxParticipants = Object.hasOwn(data, 'maxParticipants')
+    ? validateMaxParticipants(data.maxParticipants)
+    : undefined
   if (Object.hasOwn(data, 'status') && !Object.values(EVENT_STATUS).includes(data.status)) {
     throw new MockDataError('VALIDATION_ERROR', `Unsupported event status "${data.status}".`)
   }
   const updatedEvent = await transact((database, createId) => {
     const event = requireRecord(database, 'events', id)
     assertCanManageEvent(database, event, actorId)
+    if (
+      maxParticipants !== undefined &&
+      maxParticipants !== null &&
+      database.registrations.filter((registration) => registration.eventId === id).length > maxParticipants
+    ) {
+      throw new MockDataError('CONFLICT', 'Maximum participants cannot be below the current registration count.')
+    }
     const previous = {
       title: event.title,
       description: event.description,
@@ -152,6 +172,7 @@ export async function update(id, data, actorId) {
         : field === 'imageUrl' ? data[field] || null
           : typeof data[field] === 'string' ? data[field].trim() : data[field]
     }
+    if (maxParticipants !== undefined) event.maxParticipants = maxParticipants
     const updatedAt = new Date().toISOString()
     event.updatedAt = updatedAt
     const actor = requireRecord(database, 'users', actorId)
@@ -204,6 +225,11 @@ export async function deleteEvent(id, actorId) {
       })
       database.registrations = database.registrations.filter((registration) => registration.eventId !== id)
     }
+    for (const notification of database.notifications) {
+      if (notification.itemType === 'EVENT' && notification.itemId === id) {
+        notification.href = null
+      }
+    }
     database.events = database.events.filter((item) => item.id !== id)
     return { event, notificationCreated: true }
   })
@@ -228,6 +254,12 @@ export async function register(eventId, userId, data = {}) {
     }
     if (database.registrations.some((item) => item.eventId === eventId && item.userId === userId)) {
       throw new MockDataError('CONFLICT', 'This user is already registered for the event.')
+    }
+    if (
+      Number.isInteger(event.maxParticipants) &&
+      event.participantCount >= event.maxParticipants
+    ) {
+      throw new MockDataError('CONFLICT', 'This event has reached its participant limit.')
     }
     if (typeof data.phone !== 'string' || !isValidPhoneNumber(data.phone)) {
       throw new MockDataError('VALIDATION_ERROR', 'A valid registration phone number with 7 to 15 digits is required.')

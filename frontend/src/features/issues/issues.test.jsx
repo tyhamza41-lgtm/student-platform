@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { AuthProvider } from '../../context/AuthContext'
+import { PreferencesProvider, PREFERENCES_STORAGE_KEY } from '../../context/PreferencesContext'
 import { users as authUsers } from '../../../tests/auth-fixtures'
 import { AuthSession } from '../../../tests/auth-test-utils'
 import {
@@ -41,7 +42,8 @@ beforeEach(async () => {
   await resetMockDatabase()
 })
 
-async function renderIssuesRoute(path, user = student) {
+async function renderIssuesRoute(path, user = student, { language = 'en', theme = 'light' } = {}) {
+  localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ language, theme }))
   const router = createMemoryRouter([
     { path: '/issues', element: <IssuesListPage /> },
     { path: '/issues/create', element: <IssueFormPage /> },
@@ -53,11 +55,13 @@ async function renderIssuesRoute(path, user = student) {
   ], { initialEntries: [path] })
 
   const view = render(
-    <AuthProvider>
-      <AuthSession user={user}>
-        <RouterProvider router={router} />
-      </AuthSession>
-    </AuthProvider>,
+    <PreferencesProvider>
+      <AuthProvider>
+        <AuthSession user={user}>
+          <RouterProvider router={router} />
+        </AuthSession>
+      </AuthProvider>
+    </PreferencesProvider>,
   )
 
   await userEvent.setup().click(
@@ -133,6 +137,19 @@ async function addIssueOwnedByAnotherRepresentative() {
 }
 
 describe('Class Issues experience', () => {
+  it('localizes the Director issue delete action in Arabic and sets RTL document direction', async () => {
+    const user = userEvent.setup()
+    await renderIssuesRoute('/director/issues/issue-1', director, { language: 'ar', theme: 'dark' })
+
+    await user.click(await screen.findByRole('button', { name: 'حذف المشكلة' }))
+    const confirmation = await screen.findByRole('dialog', { name: 'هل تريد حذف مشكلة الصف هذه؟' })
+    expect(confirmation).toHaveTextContent('ستُحذف التعليقات المرتبطة وسيتم إخطار مستخدمي المنصة.')
+    expect(within(confirmation).getByRole('button', { name: 'إلغاء' })).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('lang', 'ar')
+    expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+    await user.click(within(confirmation).getByRole('button', { name: 'إلغاء' }))
+  })
+
   it('opens a Class Issue commenter profile without changing the signed-in user', async () => {
     const user = userEvent.setup()
     await commentsService.add({

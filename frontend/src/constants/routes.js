@@ -33,6 +33,7 @@ export const ROUTES = {
   },
 
   ASSOCIATION: {
+    CHANGE_PASSWORD: '/association/change-password',
     MY_POSTS: '/association/posts',
     MY_EVENTS: '/association/events',
     EDIT_EVENT: (eventId) => `/association/events/${eventId}/edit`,

@@ -99,7 +99,7 @@ function EventsListPage() {
         {currentUser?.role === USER_ROLES.ASSOCIATION && (
           <Link
             to={ROUTES.ASSOCIATION.CREATE_EVENT}
-            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
+            className="inline-flex min-h-10 items-center justify-center rounded-lg bg-indigo-600 px-4 text-sm font-semibold !text-white hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 focus-visible:ring-offset-2"
           >
             {t('Create event')}
           </Link>

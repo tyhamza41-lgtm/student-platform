@@ -120,7 +120,7 @@ function UserSearch() {
         placeholder={t('Search people')}
         size="sm"
         wrapperClassName="w-full"
-        className="min-w-0 rounded-xl bg-slate-50 focus:bg-white"
+        className="min-w-0 rounded-xl bg-slate-50 placeholder:text-slate-500 focus:bg-white"
       />
 
       {isOpen && (

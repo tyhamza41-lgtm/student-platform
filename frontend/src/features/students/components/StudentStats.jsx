@@ -1,21 +1,70 @@
+import { useEffect, useState } from 'react'
 import NavigationIcon from '../../../components/navigation/NavigationIcon'
+import { Button } from '../../../components/ui'
 import { isRepresentative } from '../../../constants/navigation'
-import { users as mockUsers } from '../../../mocks/data/users'
-import { issues as mockIssues } from '../../../mocks/data/issues'
 import { useTranslation } from '../../../context/PreferencesContext'
-
-const dashboardOpenedAt = Date.now()
+import * as issuesService from '../../issues/issues.service'
+import * as usersService from '../../users/users.service'
 
 function StudentStats({
+  classId,
   events = [],
-  users = mockUsers,
-  issues = mockIssues,
   registeredEventIds = new Set(),
 }) {
   const t = useTranslation()
-  const activeRepresentatives = users.filter(isRepresentative).length
-  const upcomingEvents = events.filter((event) => new Date(event.date).getTime() >= dashboardOpenedAt).length
-  const recentIssues = issues.length
+  const activeClassId = typeof classId === 'string' && classId.trim() ? classId : null
+  const [reload, setReload] = useState(0)
+  const requestKey = activeClassId ? `${activeClassId}:${reload}` : null
+  const [classStatsResult, setClassStatsResult] = useState({
+    key: null,
+    activeRepresentatives: 0,
+    recentIssues: 0,
+    error: '',
+  })
+
+  useEffect(() => {
+    let active = true
+    if (!activeClassId) return () => { active = false }
+
+    const key = `${activeClassId}:${reload}`
+    Promise.all([
+      usersService.getRepresentatives({ classId: activeClassId, isActive: true }),
+      issuesService.getAll({ classId: activeClassId }),
+    ])
+      .then(([representatives, issues]) => {
+        if (active) {
+          setClassStatsResult({
+            key,
+            activeRepresentatives: representatives.filter(isRepresentative).length,
+            recentIssues: issues.length,
+            error: '',
+          })
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setClassStatsResult({
+            key,
+            activeRepresentatives: 0,
+            recentIssues: 0,
+            error: error.message || 'Class statistics could not be loaded.',
+          })
+        }
+      })
+
+    return () => { active = false }
+  }, [activeClassId, reload])
+
+  const currentResult = classStatsResult.key === requestKey ? classStatsResult : null
+  const loading = Boolean(activeClassId) && !currentResult
+  const classStatsError = currentResult?.error
+  const activeRepresentatives = activeClassId
+    ? (loading || classStatsError ? '—' : currentResult?.activeRepresentatives ?? '—')
+    : '—'
+  const upcomingEvents = events.length
+  const recentIssues = activeClassId
+    ? (loading || classStatsError ? '—' : currentResult?.recentIssues ?? '—')
+    : '—'
   const stats = [
     { title: 'Events joined', value: registeredEventIds.size, description: 'Registered', icon: 'calendar-check' },
     { title: 'Upcoming events', value: upcomingEvents, description: 'On campus', icon: 'calendar-days' },
@@ -45,6 +94,17 @@ function StudentStats({
           </div>
         ))}
       </div>
+      {loading && (
+        <p role="status" className="sr-only">{t('Loading class statistics…')}</p>
+      )}
+      {classStatsError && (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-sm text-red-700">{t(classStatsError)}</p>
+          <Button size="sm" variant="outline" onClick={() => setReload((count) => count + 1)}>
+            {t('Try again')}
+          </Button>
+        </div>
+      )}
     </section>
   )
 }

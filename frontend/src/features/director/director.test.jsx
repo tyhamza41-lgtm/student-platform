@@ -3,6 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { AuthProvider } from '../../context/AuthContext'
+import { PreferencesProvider, PREFERENCES_STORAGE_KEY } from '../../context/PreferencesContext'
 import { getMockDatabaseSnapshot, resetMockDatabase, transact } from '../../mocks/mockDatabase'
 import { USER_ROLES } from '../../constants/roles'
 import { users } from '../../../tests/auth-fixtures'
@@ -20,7 +21,8 @@ beforeEach(async () => {
   await resetMockDatabase()
 })
 
-async function renderDirectorRoute(path) {
+async function renderDirectorRoute(path, { language = 'en', theme = 'light' } = {}) {
+  localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify({ language, theme }))
   const router = createMemoryRouter([
     { path: '/director/dashboard', element: <DirectorDashboard /> },
     { path: '/director/students', element: <StudentsPage /> },
@@ -29,11 +31,13 @@ async function renderDirectorRoute(path) {
   ], { initialEntries: [path] })
 
   const view = render(
-    <AuthProvider>
-      <AuthSession user={director}>
-        <RouterProvider router={router} />
-      </AuthSession>
-    </AuthProvider>,
+    <PreferencesProvider>
+      <AuthProvider>
+        <AuthSession user={director}>
+          <RouterProvider router={router} />
+        </AuthSession>
+      </AuthProvider>
+    </PreferencesProvider>,
   )
 
   await userEvent.setup().click(
@@ -43,6 +47,110 @@ async function renderDirectorRoute(path) {
 }
 
 describe('Director management pages', () => {
+  it.each([
+    ['/director/associations', 'Association records'],
+    ['/director/students', 'User accounts'],
+  ])('makes the %s table keyboard-scrollable on narrow screens', async (path, label) => {
+    await renderDirectorRoute(path)
+
+    const scrollRegion = screen.getByRole('region', {
+      name: 'Scroll horizontally to see more columns',
+    })
+    expect(scrollRegion).toHaveAttribute('tabindex', '0')
+    expect(within(scrollRegion).getByRole('table', { name: label })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['fr', 'Statut', 'Active', 'Inactive', 'Adresse e-mail', 'Nouveau mot de passe', 'Confirmer le nouveau mot de passe', 'Réinitialiser le mot de passe de l’association', 'Ajouter une association', 'Modifier', 'Supprimer', 'Annuler', 'Les notifications resteront sous forme d’instantanés'],
+    ['ar', 'الحالة', 'نشطة', 'غير نشطة', 'البريد الإلكتروني', 'كلمة المرور الجديدة', 'تأكيد كلمة المرور الجديدة', 'إعادة تعيين كلمة مرور الجمعية', 'إضافة جمعية', 'تعديل', 'حذف', 'إلغاء', 'ستبقى الإشعارات كلقطات محفوظة'],
+  ])('localizes association statuses and dialogs in %s', async (
+    language,
+    statusLabel,
+    activeLabel,
+    inactiveLabel,
+    emailLabel,
+    newPasswordLabel,
+    confirmPasswordLabel,
+    resetPasswordTitle,
+    addLabel,
+    editLabel,
+    deleteLabel,
+    cancelLabel,
+    deleteMessage,
+  ) => {
+    await transact((database) => {
+      database.associations[0].isActive = false
+    })
+    const user = userEvent.setup()
+    await renderDirectorRoute('/director/associations', { language })
+    const table = await screen.findByRole('table', {
+      name: language === 'fr' ? 'Fiches des associations' : 'سجلات الجمعيات',
+    })
+
+    expect(within(table).getByRole('columnheader', { name: statusLabel })).toBeInTheDocument()
+    expect(within(table).getByText(inactiveLabel)).toBeInTheDocument()
+    expect(within(table).getByText(activeLabel)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: addLabel }))
+    expect(screen.getByRole('textbox', { name: emailLabel })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: language === 'fr' ? 'Annuler' : 'إلغاء' }))
+
+    const firstAssociationRow = within(table).getAllByRole('row')[1]
+    await user.click(within(firstAssociationRow).getByRole('button', { name: editLabel }))
+    expect(screen.getByLabelText(newPasswordLabel)).toBeInTheDocument()
+    expect(screen.getByLabelText(confirmPasswordLabel)).toBeInTheDocument()
+    expect(screen.getByText(resetPasswordTitle)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: cancelLabel }))
+
+    await user.click(within(firstAssociationRow).getByRole('button', { name: deleteLabel }))
+    const confirmation = screen.getByRole('dialog', {
+      name: language === 'fr' ? 'Supprimer cette association ?' : 'هل تريد حذف هذه الجمعية؟',
+    })
+    expect(confirmation).toHaveTextContent(deleteMessage)
+    await user.click(within(confirmation).getByRole('button', { name: cancelLabel }))
+  })
+
+  it.each([
+    ['en', 'This field is required.', 'Association name', 'Add association', 'Create association'],
+    ['fr', 'Ce champ est obligatoire.', 'Nom de l’association', 'Ajouter une association', 'Créer l’association'],
+    ['ar', 'هذا الحقل مطلوب.', 'اسم الجمعية', 'إضافة جمعية', 'إنشاء جمعية'],
+  ])('uses accessible %s validation and focuses the first invalid association field', async (
+    language,
+    requiredMessage,
+    associationNameLabel,
+    addLabel,
+    submitLabel,
+  ) => {
+    const user = userEvent.setup()
+    await renderDirectorRoute('/director/associations', { language })
+    await screen.findByRole('table')
+    await user.click(screen.getByRole('button', { name: addLabel }))
+    await user.click(screen.getByRole('button', { name: submitLabel }))
+
+    const nameField = document.querySelector('#association-name')
+    expect(await screen.findAllByText(requiredMessage)).toHaveLength(4)
+    expect(nameField).toHaveFocus()
+    expect(document.querySelector('label[for="association-name"]'))
+      .toHaveTextContent(associationNameLabel)
+    expect(nameField).toHaveAttribute('aria-invalid', 'true')
+    expect(nameField).toHaveAttribute('aria-describedby', 'association-name-description')
+  })
+
+  it('localizes malformed email feedback and focuses the first invalid field', async () => {
+    const user = userEvent.setup()
+    await renderDirectorRoute('/director/associations', { language: 'fr' })
+    await screen.findByRole('table')
+    await user.click(screen.getByRole('button', { name: 'Ajouter une association' }))
+    await user.type(screen.getByRole('textbox', { name: 'Nom de l’association' }), 'Association QA')
+    const emailField = screen.getByRole('textbox', { name: 'Adresse e-mail' })
+    await user.type(emailField, 'invalid-email')
+    await user.click(screen.getByRole('button', { name: 'Créer l’association' }))
+
+    expect(await screen.findByText('Veuillez saisir une adresse e-mail valide.')).toBeInTheDocument()
+    expect(emailField).toHaveFocus()
+    expect(emailField).toHaveAttribute('aria-invalid', 'true')
+  })
+
   it('loads the authorized platform overview and management destinations without moderation', async () => {
     await renderDirectorRoute('/director/dashboard')
 
@@ -135,21 +243,29 @@ describe('Director management pages', () => {
     expect(snapshot.associations.find((item) => item.id === 'association-temp').accountUserId).toBeNull()
   })
 
-  it('creates, updates, and deletes an Association record without active/inactive status controls', async () => {
+  it('creates a linked Association account, edits it, resets its password, and toggles status', async () => {
     const user = userEvent.setup()
     await renderDirectorRoute('/director/associations')
     await screen.findByRole('table', { name: 'Association records' })
 
-    expect(screen.queryByRole('button', { name: /^(Activate|Deactivate)$/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('columnheader', { name: 'Status' })).not.toBeInTheDocument()
-
     await user.click(screen.getByRole('button', { name: 'Add association' }))
     await user.type(screen.getByRole('textbox', { name: 'Association name' }), 'Director QA Association')
-    await user.type(screen.getByRole('textbox', { name: 'Institution' }), 'Campus Test')
+    await user.type(screen.getByRole('textbox', { name: 'Email' }), 'qa.association@example.test')
+    await user.type(document.querySelector('#association-password'), 'Temp1234!')
+    await user.type(document.querySelector('#association-confirm-password'), 'Temp1234!')
     await user.click(screen.getByRole('button', { name: 'Create association' }))
 
     let row = screen.getByRole('row', { name: /Director QA Association/ })
-    expect(row).toHaveTextContent('Campus Test')
+    expect(row).toHaveTextContent('Active')
+    const snapshot = await getMockDatabaseSnapshot()
+    const profile = snapshot.associations.find((item) => item.name === 'Director QA Association')
+    const account = snapshot.users.find((item) => item.id === profile.userId)
+    expect(account).toMatchObject({
+      email: 'qa.association@example.test',
+      role: USER_ROLES.ASSOCIATION,
+      isActive: true,
+      mustChangePassword: true,
+    })
     await user.click(within(row).getByRole('button', { name: 'Edit' }))
     const nameField = screen.getByRole('textbox', { name: 'Association name' })
     await user.clear(nameField)
@@ -159,6 +275,8 @@ describe('Director management pages', () => {
     row = screen.getByRole('row', { name: /Director QA Association Updated/ })
     await user.click(within(row).getByRole('button', { name: 'Delete' }))
     const confirmation = screen.getByRole('dialog', { name: 'Delete this association?' })
+    expect(confirmation).toHaveTextContent('Its posts, events, comments, reactions, and registrations will be permanently removed.')
+    expect(confirmation).toHaveTextContent('Notifications remain as snapshots')
     await user.click(within(confirmation).getByRole('button', { name: 'Delete association' }))
     expect(screen.queryByRole('row', { name: /Director QA Association Updated/ })).not.toBeInTheDocument()
   })

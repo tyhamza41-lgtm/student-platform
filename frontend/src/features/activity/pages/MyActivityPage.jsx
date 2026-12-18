@@ -144,7 +144,10 @@ function MyActivityPage() {
         </p>
         {!loadingForCurrentUser && !error && (
           <p className="mt-2 text-sm font-medium text-slate-600">
-            {activityData.activities.length} {t(activityData.activities.length === 1 ? 'activity' : 'activities')} {t('recorded')}
+            {t(
+              activityData.activities.length === 1 ? '1 activity recorded' : '{count} activities recorded',
+              { count: activityData.activities.length },
+            )}
           </p>
         )}
       </header>

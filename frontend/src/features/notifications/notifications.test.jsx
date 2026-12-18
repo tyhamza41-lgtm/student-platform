@@ -30,6 +30,20 @@ async function renderNotifications() {
 }
 
 describe('NotificationsPopover', () => {
+  it('names its dialog from the visible heading and restores focus after Escape', async () => {
+    const { user } = await renderNotifications()
+    const trigger = await screen.findByRole('button', { name: 'Notifications' })
+
+    await user.click(trigger)
+    const dialog = await screen.findByRole('dialog', { name: 'Notifications' })
+    const heading = within(dialog).getByRole('heading', { name: 'Notifications' })
+    expect(dialog).toHaveAttribute('aria-labelledby', heading.id)
+
+    await user.keyboard('{Escape}')
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
+
   it('shows the creator identity and navigates to a created item', async () => {
     const post = await postsService.create({ content: 'Notification navigation post.' }, 'association-1')
     const router = createMemoryRouter([

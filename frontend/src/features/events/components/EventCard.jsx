@@ -21,6 +21,10 @@ function EventCard({
 }) {
   const t = useTranslation()
   const participantCount = event.participantCount ?? 0
+  const placesAvailable = Number.isInteger(event.maxParticipants)
+    ? Math.max(0, event.maxParticipants - participantCount)
+    : null
+  const isFull = placesAvailable === 0
   const upcoming = isUpcoming(event)
   const statusLabel = event.status === 'CANCELLED'
     ? 'Cancelled'
@@ -89,7 +93,9 @@ function EventCard({
           {(canRegister || editTo || onDelete || onViewParticipants) && (
             <div className="mt-2 flex flex-wrap gap-2">
               {canRegister && !isRegistered && upcoming && event.status === 'PUBLISHED' && (
-                <Button size="sm" onClick={() => onRegister?.(event)}>{t('Register')}</Button>
+                isFull
+                  ? <Badge variant="danger">{t('Full')}</Badge>
+                  : <Button size="sm" onClick={() => onRegister?.(event)}>{t('Register')}</Button>
               )}
               {editTo && (
                 <Link
@@ -110,6 +116,11 @@ function EventCard({
                 </Button>
               )}
             </div>
+          )}
+          {placesAvailable !== null && (
+            <p className="mt-2 text-xs font-medium text-slate-600">
+              {t('Places available: {count}', { count: placesAvailable })}
+            </p>
           )}
         </div>
       </div>

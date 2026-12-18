@@ -34,7 +34,7 @@ function Textarea({
       aria-describedby={effectiveDescriptionId}
       className={cn(
         'w-full rounded-lg border bg-white px-3.5 py-3 text-sm text-slate-900',
-        'placeholder:text-slate-400',
+        'placeholder:text-slate-500',
         'transition-colors duration-200',
         'focus:outline-none focus:ring-2 focus:ring-violet-500/20 focus:border-violet-500',
         'disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60',

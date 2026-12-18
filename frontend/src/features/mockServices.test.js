@@ -62,7 +62,12 @@ describe('mock domain services', () => {
     await expectServiceError(users.deleteUser(unreferencedUser.id, 'student-1'), 'FORBIDDEN')
     await expectServiceError(users.deleteUser('director-1', directorId), 'FORBIDDEN')
     expect((await users.deleteUser(unreferencedUser.id, directorId)).id).toBe(unreferencedUser.id)
-    expect((await getMockDatabaseSnapshot()).notifications.some((n) => n.recipientId === unreferencedUser.id)).toBe(false)
+    const snapshotAfterUserDeletion = await getMockDatabaseSnapshot()
+    expect(snapshotAfterUserDeletion.notifications.some((n) => (
+      n.recipientId === unreferencedUser.id || n.creatorId === unreferencedUser.id
+    ))).toBe(false)
+    expect(snapshotAfterUserDeletion.classes.find((item) => item.id === 'class-ginf-2').studentIds)
+      .not.toContain(unreferencedUser.id)
     await expectServiceError(users.deleteUser('missing-user', directorId), 'NOT_FOUND')
     await expectServiceError(users.deleteUser('student-1', directorId), 'CONFLICT')
   })
@@ -159,49 +164,64 @@ describe('mock domain services', () => {
     }
   })
 
-  it('creates, updates, and protects association records without status-toggle actions', async () => {
+  it('creates linked association accounts, updates profiles, resets passwords, and protects status operations', async () => {
     const created = await associations.create({
       name: 'Robotics Club',
       description: 'Student robotics projects',
-      institution: 'ENSA Marrakech',
+      email: 'robotics.club@studentplatform.ma',
+      password: 'Robotics123!',
+      confirmPassword: 'Robotics123!',
     }, directorId)
     expect((await associations.getById(created.id)).name).toBe('Robotics Club')
+    expect(created.userId).toBeTruthy()
+    expect((await associations.getById(created.id)).userId).toBe(created.userId)
+    const createdAccount = await users.getById(created.userId)
+    expect(createdAccount).toMatchObject({
+      role: USER_ROLES.ASSOCIATION,
+      associationId: created.id,
+      isActive: true,
+      mustChangePassword: true,
+    })
     expect((await associations.update(created.id, { description: 'Updated club description' }, directorId)).description)
       .toBe('Updated club description')
-    expect(associations.setActive).toBeUndefined()
-    await expectServiceError(associations.update(created.id, { isActive: false }, directorId), 'VALIDATION_ERROR')
+    await associations.resetPassword(created.id, 'Reset1234!', 'Reset1234!', directorId)
+    expect((await users.getById(created.userId)).mustChangePassword).toBe(true)
+    await associations.setActive(created.id, false, directorId)
+    expect((await users.getById(created.userId)).isActive).toBe(false)
+    await associations.setActive(created.id, true, directorId)
     expect((await associations.deleteAssociation(created.id, directorId)).id).toBe(created.id)
     await expectServiceError(associations.update('missing-association', { name: 'Nope' }, directorId), 'NOT_FOUND')
-    await expectServiceError(associations.deleteAssociation(associationId, directorId), 'CONFLICT')
+    expect((await associations.deleteAssociation(associationId, directorId)).id).toBe(associationId)
+    expect(await associations.getById(associationId)).toBeNull()
+    expect(await users.getById(associationId)).toBeNull()
+    const deletedCascadeSnapshot = await getMockDatabaseSnapshot()
+    expect(deletedCascadeSnapshot.posts.some((post) => post.associationId === associationId)).toBe(false)
+    expect(deletedCascadeSnapshot.events.some((event) => event.ownerId === associationId)).toBe(false)
+    expect(deletedCascadeSnapshot.notifications.every((notification) => (
+      notification.creatorId !== associationId &&
+      notification.recipientId !== associationId
+    ))).toBe(true)
     await expectServiceError(associations.create({ name: '' }, directorId), 'VALIDATION_ERROR')
 
-    const managedAssociation = await associations.create({ name: 'Robotics Club' }, directorId)
-    const account = await transact((database, createId) => {
-      const user = {
-        id: createId('users'),
-        name: 'Robotics Club',
-        email: 'robotics@studentplatform.ma',
-        role: USER_ROLES.ASSOCIATION,
-        associationId: managedAssociation.id,
-        isActive: true,
-      }
-      database.users.push(user)
-      database.associations.find((item) => item.id === managedAssociation.id).accountUserId = user.id
-      return user
-    })
-    expect((await associations.getById(managedAssociation.id)).accountUserId).toBe(account.id)
-    await expectServiceError(associations.deleteAssociation(managedAssociation.id, directorId), 'CONFLICT')
+    const managedAssociation = await associations.create({
+      name: 'Managed Robotics Club',
+      email: 'managed.robotics@studentplatform.ma',
+      password: 'Robotics123!',
+      confirmPassword: 'Robotics123!',
+    }, directorId)
+    expect((await associations.getById(managedAssociation.id)).accountUserId).toBe(managedAssociation.userId)
 
     await transact((database) => {
-      database.associations.find((item) => item.id === associationId).isActive = false
+      database.associations.find((item) => item.id === 'association-2').isActive = false
+      database.users.find((item) => item.id === 'association-2').isActive = false
     })
-    await expectServiceError(posts.create({ content: 'Inactive association post' }, associationId), 'FORBIDDEN')
+    await expectServiceError(posts.create({ content: 'Inactive association post' }, 'association-2'), 'FORBIDDEN')
     await expectServiceError(events.create({
       title: 'Inactive association event',
       description: 'This must be rejected.',
       date: '2026-12-10T18:00:00',
       location: 'Main Hall',
-    }, associationId), 'FORBIDDEN')
+    }, 'association-2'), 'FORBIDDEN')
   })
 
   it('creates and manages representative and association posts with ownership enforcement', async () => {
@@ -236,6 +256,7 @@ describe('mock domain services', () => {
     await expectServiceError(posts.deletePost(associationPost.id, 'association-2'), 'FORBIDDEN')
     await expectServiceError(posts.deletePost(secondAssociationPost.id, associationId), 'FORBIDDEN')
     await expectServiceError(events.update('event-2', { title: 'Unauthorized event edit' }, associationId), 'FORBIDDEN')
+
     const associationOneEvent = await events.create({
       title: 'Cross-association permission check',
       description: 'Only its owning Association may manage it.',
@@ -255,6 +276,122 @@ describe('mock domain services', () => {
     await expectServiceError(posts.getById('missing-post').then((post) => {
       if (!post) throw new MockDataError('NOT_FOUND', 'Post not found')
     }), 'NOT_FOUND')
+  })
+
+  it('reconciles linked content, notifications, and reaction counts when deleting an Association', async () => {
+    const postBefore = await posts.getById('post-1')
+    await reactions.togglePostReaction('post-1', associationId, reactions.REACTION_TYPES.LIKE)
+    await comments.add({
+      postId: 'post-1',
+      content: 'Association comment to clean up.',
+    }, associationId)
+    const event = await events.create({
+      title: 'Association cascade event',
+      description: 'Verifies registrations and notification references are cleaned up.',
+      date: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      location: 'Studio A',
+    }, associationId)
+    await events.register(event.id, 'student-1', { phone: '+212 600 000 001' })
+
+    await associations.deleteAssociation(associationId, directorId)
+
+    const snapshot = await getMockDatabaseSnapshot()
+    expect(snapshot.associations.some((item) => item.id === associationId)).toBe(false)
+    expect(snapshot.users.some((item) => item.id === associationId)).toBe(false)
+    expect(snapshot.posts.some((item) => item.associationId === associationId || item.authorId === associationId)).toBe(false)
+    expect(snapshot.comments.some((item) => item.authorId === associationId)).toBe(false)
+    expect(snapshot.reactions.some((item) => item.userId === associationId)).toBe(false)
+    expect(snapshot.events.some((item) => item.id === event.id)).toBe(false)
+    expect(snapshot.registrations.some((item) => item.eventId === event.id)).toBe(false)
+
+    const survivingPost = snapshot.posts.find((item) => item.id === 'post-1')
+    expect(survivingPost.likeCount).toBe(postBefore.likeCount)
+    expect(survivingPost.dislikeCount).toBe(postBefore.dislikeCount)
+
+    const survivingEventNotification = snapshot.notifications.find((item) => (
+      item.recipientId === 'student-1' &&
+      item.itemId === event.id &&
+      item.type === 'EVENT_CREATED'
+    ))
+    expect(survivingEventNotification).toMatchObject({
+      creatorId: null,
+      href: null,
+      itemSnapshot: { title: event.title },
+    })
+  })
+
+  it('preserves Post notification snapshots when permanently deleting its Association', async () => {
+    const survivingPostBefore = await posts.getById('post-1')
+    const ownedPost = await posts.create({
+      content: 'Association-owned Post snapshot test.',
+    }, associationId)
+    const dependentComment = await comments.add({
+      postId: ownedPost.id,
+      content: 'This comment must be removed with the Post.',
+    }, 'student-2')
+    const dependentReaction = await reactions.togglePostReaction(
+      ownedPost.id,
+      'student-2',
+      reactions.REACTION_TYPES.LIKE,
+    )
+    await reactions.togglePostReaction('post-1', associationId, reactions.REACTION_TYPES.LIKE)
+
+    await associations.deleteAssociation(associationId, directorId)
+
+    const snapshot = await getMockDatabaseSnapshot()
+    expect(snapshot.associations.some((item) => item.id === associationId)).toBe(false)
+    expect(snapshot.users.some((item) => item.id === associationId)).toBe(false)
+    expect(snapshot.posts.some((item) => item.id === ownedPost.id)).toBe(false)
+    expect(snapshot.comments.some((item) => item.id === dependentComment.id)).toBe(false)
+    expect(snapshot.reactions.some((item) => item.id === dependentReaction.id)).toBe(false)
+    expect(snapshot.notifications.some((item) => item.recipientId === associationId)).toBe(false)
+
+    const postNotification = snapshot.notifications.find((item) => (
+      item.recipientId === 'student-2' &&
+      item.itemType === 'POST' &&
+      item.itemId === ownedPost.id
+    ))
+    expect(postNotification).toMatchObject({
+      type: 'POST_CREATED',
+      creatorId: null,
+      itemTitle: ownedPost.content,
+      itemSummary: ownedPost.content,
+      href: null,
+      itemSnapshot: {
+        id: ownedPost.id,
+        title: ownedPost.content,
+        summary: ownedPost.content,
+        imageUrl: null,
+      },
+    })
+
+    const survivingPost = snapshot.posts.find((item) => item.id === 'post-1')
+    expect(survivingPost.likeCount).toBe(survivingPostBefore.likeCount)
+    expect(survivingPost.dislikeCount).toBe(survivingPostBefore.dislikeCount)
+
+    const userIds = new Set(snapshot.users.map((user) => user.id))
+    const associationIds = new Set(snapshot.associations.map((association) => association.id))
+    const postIds = new Set(snapshot.posts.map((post) => post.id))
+    const issueIds = new Set(snapshot.issues.map((issue) => issue.id))
+    const eventIds = new Set(snapshot.events.map((event) => event.id))
+    expect(snapshot.posts.every((post) => (
+      userIds.has(post.authorId) && (!post.associationId || associationIds.has(post.associationId))
+    ))).toBe(true)
+    expect(snapshot.comments.every((comment) => (
+      userIds.has(comment.authorId) &&
+      (postIds.has(comment.postId) || issueIds.has(comment.issueId))
+    ))).toBe(true)
+    expect(snapshot.reactions.every((reaction) => (
+      userIds.has(reaction.userId) && postIds.has(reaction.postId)
+    ))).toBe(true)
+    expect(snapshot.registrations.every((registration) => (
+      userIds.has(registration.userId) && eventIds.has(registration.eventId)
+    ))).toBe(true)
+    expect(snapshot.notifications.every((notification) => (
+      userIds.has(notification.recipientId) &&
+      (!notification.creatorId || userIds.has(notification.creatorId)) &&
+      (!notification.associationId || associationIds.has(notification.associationId))
+    ))).toBe(true)
   })
 
   it('creates and deletes comments while retaining author snapshots', async () => {
@@ -404,18 +541,77 @@ describe('mock domain services', () => {
   })
 
   it('allows one reaction per user and post, including switching and removing it', async () => {
+    const originalPost = await posts.getById('post-1')
     const created = await reactions.togglePostReaction('post-1', 'student-1', reactions.REACTION_TYPES.LIKE)
     expect(created.type).toBe('LIKE')
-    expect((await posts.getById('post-1')).likeCount).toBe(25)
+    expect((await posts.getById('post-1')).likeCount).toBe(originalPost.likeCount + 1)
     const switched = await reactions.togglePostReaction('post-1', 'student-1', reactions.REACTION_TYPES.DISLIKE)
     expect(switched).toMatchObject({ id: created.id, type: 'DISLIKE' })
-    expect(await posts.getById('post-1')).toMatchObject({ likeCount: 24, dislikeCount: 2 })
+    expect(await posts.getById('post-1')).toMatchObject({
+      likeCount: originalPost.likeCount,
+      dislikeCount: originalPost.dislikeCount + 1,
+    })
     expect(await reactions.getAll({ postId: 'post-1', userId: 'student-1' })).toHaveLength(1)
+
+    const switchedBack = await reactions.togglePostReaction('post-1', 'student-1', reactions.REACTION_TYPES.LIKE)
+    expect(switchedBack).toMatchObject({ id: created.id, type: 'LIKE' })
+    expect(await posts.getById('post-1')).toMatchObject({
+      likeCount: originalPost.likeCount + 1,
+      dislikeCount: originalPost.dislikeCount,
+    })
+    expect(await reactions.getAll({ postId: 'post-1', userId: 'student-1' })).toEqual([
+      expect.objectContaining({ id: created.id, type: 'LIKE' }),
+    ])
+    expect(await reactions.removePostReaction('post-1', 'student-1')).toMatchObject({ id: created.id })
+    expect(await posts.getById('post-1')).toMatchObject({
+      likeCount: originalPost.likeCount,
+      dislikeCount: originalPost.dislikeCount,
+    })
+    expect(await reactions.removePostReaction('post-1', 'student-1')).toBeNull()
+
+    await reactions.togglePostReaction('post-1', 'student-1', reactions.REACTION_TYPES.DISLIKE)
     expect(await reactions.togglePostReaction('post-1', 'student-1', reactions.REACTION_TYPES.DISLIKE)).toBeNull()
-    expect(await posts.getById('post-1')).toMatchObject({ likeCount: 24, dislikeCount: 1 })
+    expect(await posts.getById('post-1')).toMatchObject({
+      likeCount: originalPost.likeCount,
+      dislikeCount: originalPost.dislikeCount,
+    })
     await expectServiceError(reactions.togglePostReaction('missing-post', 'student-1', 'LOVE'), 'VALIDATION_ERROR')
     await expectServiceError(reactions.togglePostReaction('missing-post', 'student-1', 'LIKE'), 'NOT_FOUND')
     await expectServiceError(reactions.removePostReaction('post-1', 'missing-user'), 'NOT_FOUND')
+  })
+
+  it('allows Student, Representative, Association, and Director accounts to react', async () => {
+    const accountIds = ['student-1', representativeId, associationId, directorId]
+    const originalPost = await posts.getById('post-1')
+
+    for (const accountId of accountIds) {
+      await reactions.togglePostReaction('post-1', accountId, reactions.REACTION_TYPES.LIKE)
+    }
+
+    expect(await reactions.getAll({ postId: 'post-1' })).toHaveLength(5)
+    expect(await posts.getById('post-1')).toMatchObject({
+      likeCount: originalPost.likeCount + accountIds.length,
+      dislikeCount: originalPost.dislikeCount,
+    })
+
+    for (const accountId of accountIds) {
+      await reactions.togglePostReaction('post-1', accountId, reactions.REACTION_TYPES.DISLIKE)
+    }
+
+    expect(await reactions.getAll({ postId: 'post-1', userId: representativeId }))
+      .toEqual([expect.objectContaining({ type: 'DISLIKE' })])
+    expect(await posts.getById('post-1')).toMatchObject({
+      likeCount: originalPost.likeCount,
+      dislikeCount: originalPost.dislikeCount + accountIds.length,
+    })
+
+    for (const accountId of accountIds) {
+      await reactions.removePostReaction('post-1', accountId)
+    }
+    expect(await posts.getById('post-1')).toMatchObject({
+      likeCount: originalPost.likeCount,
+      dislikeCount: originalPost.dislikeCount,
+    })
   })
 
   it('creates events, enforces association ownership, and registers/cancels participation', async () => {
@@ -499,6 +695,36 @@ describe('mock domain services', () => {
     await expectServiceError(events.register('event-1', 'student-1', {
       phone: '+212 6 55 44 33 22',
     }), 'CONFLICT')
+  })
+
+  it('enforces optional event capacity and prevents lowering it below existing registrations', async () => {
+    const event = await events.create({
+      title: 'Capacity test',
+      description: 'One place is available.',
+      date: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      location: 'Lab 1',
+      maxParticipants: 1,
+    }, associationId)
+    await events.register(event.id, 'student-1', { phone: '+212 600 000 001' })
+    await expectServiceError(events.register(event.id, 'student-2', {
+      phone: '+212 600 000 002',
+    }), 'CONFLICT')
+    await expectServiceError(events.update(event.id, { maxParticipants: 0 }, associationId), 'VALIDATION_ERROR')
+
+    await events.cancelRegistration(event.id, 'student-1')
+    await events.register(event.id, 'student-2', { phone: '+212 600 000 002' })
+    await events.update(event.id, { maxParticipants: null }, associationId)
+    await events.update(event.id, { maxParticipants: 3 }, associationId)
+    await events.register(event.id, 'student-1', { phone: '+212 600 000 001' })
+    await expectServiceError(events.update(event.id, { maxParticipants: 1 }, associationId), 'CONFLICT')
+
+    await expectServiceError(events.create({
+      title: 'Invalid capacity',
+      description: 'The capacity must be positive.',
+      date: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      location: 'Lab 1',
+      maxParticipants: 1.5,
+    }, associationId), 'VALIDATION_ERROR')
   })
 
   it('creates exactly one private notification per account for each required creation action', async () => {
@@ -884,6 +1110,91 @@ describe('mock domain services', () => {
     await expectServiceError(director.assignRepresentative('student-1', 'class-ginf-2', 'student-1'), 'FORBIDDEN')
   })
 
+  it('keeps class membership aligned through representative transfer and restores Student permissions on removal', async () => {
+    await transact((database) => {
+      database.classes.push({
+        id: 'class-ginf-3',
+        name: 'GINF 3',
+        institution: 'ENSA Marrakech',
+        studentIds: [],
+        representativeId: null,
+        activeRepresentativeIds: [],
+      })
+    })
+
+    const assigned = await director.assignRepresentative('student-2', 'class-ginf-3', directorId)
+    expect(assigned).toMatchObject({
+      role: USER_ROLES.STUDENT,
+      classId: 'class-ginf-3',
+      isRepresentative: true,
+      representativeStatus: 'ACTIVE',
+    })
+    let snapshot = await getMockDatabaseSnapshot()
+    expect(snapshot.classes.find((item) => item.id === 'class-ginf-2').studentIds).not.toContain('student-2')
+    expect(snapshot.classes.find((item) => item.id === 'class-ginf-3')).toMatchObject({
+      studentIds: ['student-2'],
+      representativeId: 'student-2',
+      activeRepresentativeIds: ['student-2'],
+    })
+
+    await expectServiceError(issues.create({
+      classId: 'class-ginf-2',
+      title: 'Wrong class issue',
+      description: 'The representative cannot submit for another class.',
+    }, 'student-2'), 'FORBIDDEN')
+    await issues.create({
+      classId: 'class-ginf-3',
+      title: 'Correct class issue',
+      description: 'The representative is assigned to this class.',
+    }, 'student-2')
+
+    await director.deactivateRepresentative('student-2', directorId)
+    snapshot = await getMockDatabaseSnapshot()
+    expect(snapshot.users.find((item) => item.id === 'student-2')).toMatchObject({
+      role: USER_ROLES.STUDENT,
+      classId: 'class-ginf-3',
+      isRepresentative: false,
+      representativeStatus: 'INACTIVE',
+    })
+    expect(snapshot.classes.find((item) => item.id === 'class-ginf-3')).toMatchObject({
+      studentIds: ['student-2'],
+      representativeId: null,
+      activeRepresentativeIds: [],
+    })
+    await expectServiceError(posts.create({ content: 'Student cannot publish a class post.' }, 'student-2'), 'FORBIDDEN')
+    await expectServiceError(issues.create({
+      classId: 'class-ginf-3',
+      title: 'Issue after removal',
+      description: 'Inactive representatives cannot create issues.',
+    }, 'student-2'), 'FORBIDDEN')
+  })
+
+  it('prevents a representative from editing a progressed issue but allows deleting their own issue', async () => {
+    const issue = await issues.create({
+      classId: 'class-ginf-2',
+      title: 'Pending representative issue',
+      description: 'This issue will transition before its owner deletes it.',
+    }, representativeId)
+    const comment = await comments.add({
+      issueId: issue.id,
+      content: 'Comment removed with the issue.',
+    }, 'student-1')
+    await issues.updateStatus(issue.id, ISSUE_STATUS.IN_PROGRESS, directorId)
+
+    await expectServiceError(issues.update(issue.id, { title: 'Unauthorized after transition' }, representativeId), 'FORBIDDEN')
+    expect(await issues.deleteIssue(issue.id, representativeId)).toMatchObject({
+      id: issue.id,
+      status: ISSUE_STATUS.IN_PROGRESS,
+    })
+
+    const snapshot = await getMockDatabaseSnapshot()
+    expect(snapshot.issues.some((item) => item.id === issue.id)).toBe(false)
+    expect(snapshot.comments.some((item) => item.id === comment.id)).toBe(false)
+    expect(snapshot.notifications.filter((item) => (
+      item.itemType === 'CLASS_ISSUE' && item.itemId === issue.id
+    )).every((item) => item.href === null)).toBe(true)
+  })
+
   it('still rejects actions by inactive user accounts', async () => {
     await transact((database) => {
       database.users.find((user) => user.id === 'student-1').isActive = false
@@ -908,7 +1219,7 @@ describe('mock domain services', () => {
     expect(director.createStudent).toBeUndefined()
     expect(director.updateStudent).toBeUndefined()
     expect(director.setStudentActive).toBeUndefined()
-    expect(director.setAssociationActive).toBeUndefined()
+    expect(typeof director.setAssociationActive).toBe('function')
     expect(director.moderatePost).toBeUndefined()
     expect(director.getModerationPosts).toBeUndefined()
 

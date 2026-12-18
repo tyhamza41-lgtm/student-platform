@@ -8,7 +8,7 @@ import {
 import { USER_ROLES, REPRESENTATIVE_STATUS } from '../constants/roles.js'
 
 export const MOCK_STORAGE_KEY = 'student-platform.mock-database.v1'
-const MOCK_DATABASE_VERSION = 3
+const MOCK_DATABASE_VERSION = 4
 const COLLECTIONS = [
   'users',
   'classes',
@@ -203,6 +203,16 @@ function assertDatabaseIntegrity(database) {
     if (!Object.values(EVENT_STATUS).includes(event.status)) {
       fail('INVALID_DATABASE', `Event "${event.id}" has an invalid status.`)
     }
+    if (
+      event.maxParticipants !== undefined &&
+      event.maxParticipants !== null &&
+      (!Number.isInteger(event.maxParticipants) || event.maxParticipants < 1)
+    ) {
+      fail('INVALID_DATABASE', `Event "${event.id}" has an invalid participant limit.`)
+    }
+    if (Number.isInteger(event.maxParticipants) && event.participantCount > event.maxParticipants) {
+      fail('INVALID_DATABASE', `Event "${event.id}" exceeds its participant limit.`)
+    }
     if (event.ownerType === USER_ROLES.ASSOCIATION) {
       const association = find('associations', event.ownerId)
       if (!association) {
@@ -271,11 +281,11 @@ function assertDatabaseIntegrity(database) {
         typeof notification.itemId !== 'string' ||
         typeof notification.itemTitle !== 'string' ||
         typeof notification.itemSummary !== 'string' ||
-        typeof notification.creatorId !== 'string' ||
+        (notification.creatorId !== null && notification.creatorId !== undefined && typeof notification.creatorId !== 'string') ||
         typeof notification.creatorName !== 'string' ||
         typeof notification.creatorRole !== 'string' ||
         typeof notification.message !== 'string' ||
-        typeof notification.href !== 'string' ||
+        (notification.href !== null && typeof notification.href !== 'string') ||
         !notification.itemSnapshot ||
         typeof notification.itemSnapshot.title !== 'string' ||
         typeof notification.createdAt !== 'string' ||
@@ -284,7 +294,9 @@ function assertDatabaseIntegrity(database) {
       ) {
         fail('INVALID_DATABASE', `Notification "${notification.id}" is missing creation details.`)
       }
-      requireReference('users', notification.creatorId, `Notification "${notification.id}" creator`)
+      if (notification.creatorId !== null && notification.creatorId !== undefined) {
+        requireReference('users', notification.creatorId, `Notification "${notification.id}" creator`)
+      }
     } else if (
       !['EVENT', 'CLASS_ISSUE'].includes(notification.itemType) ||
       typeof notification.itemId !== 'string' ||
@@ -327,6 +339,27 @@ function assertDatabaseIntegrity(database) {
   }
 }
 
+function repairNotificationReferences(database) {
+  const userIds = new Set(database.users.map((user) => user.id))
+  const postIds = new Set(database.posts.map((post) => post.id))
+  const eventIds = new Set(database.events.map((event) => event.id))
+
+  database.notifications = database.notifications.filter((notification) => (
+    !notification.recipientId || userIds.has(notification.recipientId)
+  ))
+  for (const notification of database.notifications) {
+    if (notification.creatorId && !userIds.has(notification.creatorId)) {
+      notification.creatorId = null
+    }
+    if (
+      (notification.itemType === 'POST' && !postIds.has(notification.itemId)) ||
+      (notification.itemType === 'EVENT' && !eventIds.has(notification.itemId))
+    ) {
+      notification.href = null
+    }
+  }
+}
+
 function readEnvelope(storage) {
   let serialized
   try {
@@ -337,6 +370,10 @@ function readEnvelope(storage) {
 
   if (serialized === null) {
     const initialData = clone(seedData)
+    for (const user of initialData.users) {
+      if (typeof user.password !== 'string') user.password = 'Password123!'
+      if (typeof user.mustChangePassword !== 'boolean') user.mustChangePassword = false
+    }
     assertDatabaseIntegrity(initialData)
     writeEnvelope(storage, initialData)
     return initialData
@@ -354,6 +391,14 @@ function readEnvelope(storage) {
   if (envelope.version === 1 || envelope.version === 2) {
     const migratedDatabase = clone(envelope.database)
     if (envelope.version === 1) migratedDatabase.notifications ||= []
+    repairNotificationReferences(migratedDatabase)
+    for (const user of migratedDatabase.users) {
+      if (typeof user.password !== 'string') user.password = 'Password123!'
+      if (typeof user.mustChangePassword !== 'boolean') user.mustChangePassword = false
+    }
+    for (const association of migratedDatabase.associations) {
+      if (association.accountUserId && !association.userId) association.userId = association.accountUserId
+    }
     for (const event of migratedDatabase.events) {
       const eventRegistrations = migratedDatabase.registrations.filter(
         (registration) => registration.eventId === event.id,
@@ -365,11 +410,32 @@ function readEnvelope(storage) {
     writeEnvelope(storage, migratedDatabase)
     return migratedDatabase
   }
+  if (envelope.version === 3) {
+    const migratedDatabase = clone(envelope.database)
+    repairNotificationReferences(migratedDatabase)
+    for (const user of migratedDatabase.users) {
+      if (typeof user.password !== 'string') user.password = 'Password123!'
+      if (typeof user.mustChangePassword !== 'boolean') user.mustChangePassword = false
+    }
+    for (const association of migratedDatabase.associations) {
+      if (association.accountUserId && !association.userId) {
+        association.userId = association.accountUserId
+      }
+    }
+    assertDatabaseIntegrity(migratedDatabase)
+    writeEnvelope(storage, migratedDatabase)
+    return migratedDatabase
+  }
   if (envelope.version !== MOCK_DATABASE_VERSION) {
     fail('CORRUPT_STORAGE', 'Stored mock data has an unsupported version. Reset the mock database to recover.')
   }
-  assertDatabaseIntegrity(envelope.database)
-  return envelope.database
+  const repairedDatabase = clone(envelope.database)
+  repairNotificationReferences(repairedDatabase)
+  assertDatabaseIntegrity(repairedDatabase)
+  if (JSON.stringify(repairedDatabase) !== JSON.stringify(envelope.database)) {
+    writeEnvelope(storage, repairedDatabase)
+  }
+  return repairedDatabase
 }
 
 function writeEnvelope(storage, database) {
@@ -421,6 +487,10 @@ export async function transact(mutator) {
 export async function resetMockDatabase() {
   const storage = getStorage()
   const initialData = clone(seedData)
+  for (const user of initialData.users) {
+    if (typeof user.password !== 'string') user.password = 'Password123!'
+    if (typeof user.mustChangePassword !== 'boolean') user.mustChangePassword = false
+  }
   assertDatabaseIntegrity(initialData)
   writeEnvelope(storage, initialData)
   return clone(initialData)

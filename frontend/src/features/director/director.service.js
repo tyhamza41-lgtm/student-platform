@@ -86,6 +86,16 @@ export async function updateAssociation(id, data, directorId) {
   return associationsService.update(id, data, directorId)
 }
 
+export async function resetAssociationPassword(id, newPassword, confirmPassword, directorId) {
+  await assertDirector(directorId)
+  return associationsService.resetPassword(id, newPassword, confirmPassword, directorId)
+}
+
+export async function setAssociationActive(id, isActive, directorId) {
+  await assertDirector(directorId)
+  return associationsService.setActive(id, isActive, directorId)
+}
+
 export async function deleteAssociation(id, directorId) {
   await assertDirector(directorId)
   return associationsService.deleteAssociation(id, directorId)

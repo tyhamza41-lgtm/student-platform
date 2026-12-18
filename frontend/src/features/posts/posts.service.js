@@ -180,6 +180,11 @@ export async function deletePost(id, actorId) {
     assertCanManagePost(database, post, actorId, { allowDirectorOverride: true })
     database.comments = database.comments.filter((comment) => comment.postId !== id)
     database.reactions = database.reactions.filter((reaction) => reaction.postId !== id)
+    for (const notification of database.notifications) {
+      if (notification.itemType === 'POST' && notification.itemId === id) {
+        notification.href = null
+      }
+    }
     database.posts = database.posts.filter((item) => item.id !== id)
     return post
   })

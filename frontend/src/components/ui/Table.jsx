@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { cn } from '../../utils/cn'
 
 const TableContext = createContext({
@@ -14,27 +14,72 @@ function Table({
   bordered = false,
   className,
   wrapperClassName,
+  scrollHint,
   children,
   ...props
 }) {
+  const scrollRegionRef = useRef(null)
+  const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false)
+
+  useEffect(() => {
+    if (!scrollHint) return undefined
+
+    const scrollRegion = scrollRegionRef.current
+    if (!scrollRegion) return undefined
+
+    function updateOverflow() {
+      setHasHorizontalOverflow(
+        scrollRegion.scrollWidth > scrollRegion.clientWidth + 1,
+      )
+    }
+
+    const resizeObserver = typeof ResizeObserver === 'undefined'
+      ? null
+      : new ResizeObserver(updateOverflow)
+    resizeObserver?.observe(scrollRegion)
+    const tableElement = scrollRegion.querySelector('table')
+    if (tableElement) resizeObserver?.observe(tableElement)
+    window.addEventListener('resize', updateOverflow)
+    const initialMeasure = window.setTimeout(updateOverflow, 0)
+
+    return () => {
+      window.clearTimeout(initialMeasure)
+      window.removeEventListener('resize', updateOverflow)
+      resizeObserver?.disconnect()
+    }
+  }, [scrollHint])
+
   return (
     <TableContext.Provider value={{ dense, striped, hover }}>
-      <div
-        className={cn(
-          'w-full overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs',
-          wrapperClassName,
+      <div className="min-w-0">
+        {scrollHint && hasHorizontalOverflow && (
+          <p className="mb-1 flex items-center gap-2 px-2 py-1 text-xs text-slate-500 sm:hidden">
+            <span aria-hidden="true" className="text-sm font-bold">↔</span>
+            {scrollHint}
+          </p>
         )}
-      >
-        <table
+        <div
+          ref={scrollRegionRef}
+          role={scrollHint ? 'region' : undefined}
+          aria-label={scrollHint || undefined}
+          tabIndex={scrollHint ? 0 : undefined}
           className={cn(
-            'w-full caption-bottom text-sm border-collapse',
-            bordered && 'border border-slate-200',
-            className,
+            'w-full overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs',
+            scrollHint && 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500',
+            wrapperClassName,
           )}
-          {...props}
         >
-          {children}
-        </table>
+          <table
+            className={cn(
+              'w-full caption-bottom text-sm border-collapse',
+              bordered && 'border border-slate-200',
+              className,
+            )}
+            {...props}
+          >
+            {children}
+          </table>
+        </div>
       </div>
     </TableContext.Provider>
   )

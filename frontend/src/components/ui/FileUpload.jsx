@@ -1,12 +1,13 @@
-import { useState, useRef, useId } from 'react'
+import { useState, useRef, useId, useEffect } from 'react'
 import { cn } from '../../utils/cn'
+import { useTranslation } from '../../context/PreferencesContext'
 
-function formatBytes(bytes) {
-  if (bytes === 0) return '0 Bytes'
+function formatBytes(bytes, t) {
+  if (bytes === 0) return `0 ${t('Bytes')}`
   const k = 1024
   const sizes = ['Bytes', 'KB', 'MB', 'GB']
   const i = Math.floor(Math.log(bytes) / Math.log(k))
-  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`
+  return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${t(sizes[i])}`
 }
 
 /**
@@ -37,7 +38,7 @@ function FileUpload({
   value,
   defaultFiles,
   label,
-  helperText = 'SVG, PNG, JPG, or PDF (up to 10MB)',
+  helperText,
   error,
   accept,
   multiple = false,
@@ -46,23 +47,46 @@ function FileUpload({
   required = false,
   onChange,
   onFilesSelected,
+  validateFile,
+  onValidationStateChange,
   id,
   className,
   ...props
 }) {
+  const t = useTranslation()
   const generatedId = useId()
   const uploadId = id || (label ? `upload-${label.toString().toLowerCase().replace(/\s+/g, '-')}` : generatedId)
+  const effectiveHelperText = helperText ?? t('SVG, PNG, JPG, or PDF (up to 10MB)')
 
   const [selectedFiles, setSelectedFiles] = useState(defaultFiles || [])
   const [isDragOver, setIsDragOver] = useState(false)
+  const [isValidating, setIsValidating] = useState(false)
   const [fileError, setFileError] = useState(null)
   const fileInputRef = useRef(null)
+  const validationRequestRef = useRef(0)
+  const validationControllerRef = useRef(null)
 
   const isControlled = files !== undefined || value !== undefined
   const currentFiles = isControlled ? (files || value || []) : selectedFiles
 
-  const handleFiles = (fileList) => {
+  useEffect(() => () => {
+    validationRequestRef.current += 1
+    validationControllerRef.current?.abort()
+  }, [])
+
+  useEffect(() => {
+    if (error) fileInputRef.current?.focus()
+  }, [error])
+
+  const handleFiles = async (fileList) => {
     if (!fileList || fileList.length === 0) return
+
+    validationControllerRef.current?.abort()
+    const requestId = ++validationRequestRef.current
+    const controller = new AbortController()
+    validationControllerRef.current = controller
+    setIsValidating(true)
+    onValidationStateChange?.(true)
 
     const incoming = Array.from(fileList)
     const validFiles = []
@@ -70,20 +94,50 @@ function FileUpload({
 
     for (const file of incoming) {
       if (maxSize && file.size > maxSize) {
-        errorMessages.push(`"${file.name}" exceeds the maximum allowed size of ${formatBytes(maxSize)}.`)
+        errorMessages.push(t('"{name}" exceeds the maximum allowed size of {size}.', {
+          name: file.name,
+          size: formatBytes(maxSize, t),
+        }))
         continue
       }
       if (accept && !isFileTypeAccepted(file, accept)) {
-        errorMessages.push(`"${file.name}" is not an accepted format (${accept}).`)
+        errorMessages.push(t('"{name}" is not an accepted format ({accept}).', {
+          name: file.name,
+          accept,
+        }))
         continue
       }
+
+      if (validateFile) {
+        try {
+          await validateFile(file, { signal: controller.signal })
+        } catch (validationError) {
+          if (controller.signal.aborted) break
+          const message = validationError instanceof Error
+            ? validationError.message
+            : typeof validationError === 'string'
+              ? validationError
+              : ''
+          errorMessages.push(message || t('The selected image could not be processed. Choose another image.'))
+          continue
+        }
+      }
+
       validFiles.push(file)
     }
+
+    if (requestId !== validationRequestRef.current) return
 
     if (errorMessages.length > 0) {
       setFileError(errorMessages.join(' '))
     } else {
       setFileError(null)
+    }
+
+    setIsValidating(false)
+    onValidationStateChange?.(false)
+    if (errorMessages.length > 0) {
+      fileInputRef.current?.focus()
     }
 
     if (validFiles.length > 0) {
@@ -133,20 +187,16 @@ function FileUpload({
     if (onFilesSelected) onFilesSelected(updated)
   }
 
-  const handleClickZone = () => {
-    if (!disabled && fileInputRef.current) {
+  const handleClickZone = (event) => {
+    if (!disabled && event.target !== fileInputRef.current && fileInputRef.current) {
       fileInputRef.current.click()
     }
   }
 
-  const handleKeyDown = (e) => {
-    if ((e.key === 'Enter' || e.key === ' ') && !disabled) {
-      e.preventDefault()
-      fileInputRef.current?.click()
-    }
-  }
-
   const displayError = error || fileError
+  const helperTextId = effectiveHelperText ? `${uploadId}-helper` : undefined
+  const errorId = `${uploadId}-error`
+  const describedBy = [helperTextId, displayError ? errorId : null].filter(Boolean).join(' ')
 
   return (
     <div className={cn('w-full space-y-2', className)}>
@@ -165,17 +215,14 @@ function FileUpload({
       )}
 
       <div
-        role="button"
-        tabIndex={disabled ? -1 : 0}
         onClick={handleClickZone}
-        onKeyDown={handleKeyDown}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
-        aria-disabled={disabled}
+        aria-busy={isValidating}
         className={cn(
           'relative flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-6 text-center transition-colors duration-200 cursor-pointer select-none',
-          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 focus-visible:ring-offset-2 focus-within:ring-2 focus-within:ring-violet-500 focus-within:ring-offset-2',
           isDragOver
             ? 'border-violet-500 bg-violet-50/50'
             : displayError
@@ -192,8 +239,10 @@ function FileUpload({
           multiple={multiple}
           disabled={disabled}
           onChange={(e) => handleFiles(e.target.files)}
-          className="sr-only"
           {...props}
+          aria-invalid={Boolean(displayError)}
+          aria-describedby={describedBy || undefined}
+          className="sr-only"
         />
 
         <div className="flex size-11 items-center justify-center rounded-full bg-violet-100 text-violet-600 mb-3">
@@ -216,18 +265,18 @@ function FileUpload({
 
         <p className="text-sm font-medium text-slate-800">
           <span className="text-violet-600 hover:text-violet-700 underline font-semibold">
-            Click to upload
+            {t('Click to upload')}
           </span>{' '}
-          or drag and drop
+          {t('or drag and drop')}
         </p>
 
-        {helperText && (
-          <p className="text-xs text-slate-500 mt-1">{helperText}</p>
+        {effectiveHelperText && (
+          <p id={helperTextId} className="text-xs text-slate-500 mt-1">{t(effectiveHelperText)}</p>
         )}
       </div>
 
       {displayError && (
-        <p className="text-xs text-red-600 font-medium">{displayError}</p>
+        <p id={errorId} role="alert" className="text-xs text-red-600 font-medium">{displayError}</p>
       )}
 
       {currentFiles.length > 0 && (
@@ -255,7 +304,7 @@ function FileUpload({
                 </svg>
                 <div className="truncate">
                   <p className="truncate font-medium text-slate-800">{file.name}</p>
-                  <p className="text-xs text-slate-400">{formatBytes(file.size)}</p>
+                  <p className="text-xs text-slate-400">{formatBytes(file.size, t)}</p>
                 </div>
               </div>
 
@@ -263,7 +312,7 @@ function FileUpload({
                 <button
                   type="button"
                   onClick={(e) => handleRemoveFile(index, e)}
-                  aria-label={`Remove ${file.name}`}
+                  aria-label={t('Remove file: {name}', { name: file.name })}
                   className="rounded-md p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500 transition-colors cursor-pointer"
                 >
                   <svg

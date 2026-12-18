@@ -1,24 +1,59 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { AuthProvider } from '../../context/AuthContext'
 import { AuthSession } from '../../../tests/auth-test-utils'
 import { users as authUsers } from '../../../tests/auth-fixtures'
+import {
+  createImageFile,
+  readFileAsDataUrl,
+  VALID_IMAGE_FIXTURES,
+} from '../../../tests/image-fixtures'
 import StudentDashboard from '../students/pages/StudentDashboard'
 import PostDetailsPage from './pages/PostDetailsPage'
 import PostFormPage from './pages/PostFormPage'
 import MyPostsPage from './pages/MyPostsPage'
 import PublicProfilePage from '../profiles/pages/PublicProfilePage'
 import { resetMockDatabase, transact } from '../../mocks/mockDatabase'
+import { REPRESENTATIVE_STATUS, USER_ROLES } from '../../constants/roles'
 import * as commentsService from '../comments/comments.service'
 import * as postsService from './posts.service'
 import * as reactionsService from '../reactions/reactions.service'
+
+const activeRouters = new Set()
 
 beforeEach(async () => {
   localStorage.clear()
   await resetMockDatabase()
 })
+
+afterEach(() => {
+  activeRouters.forEach((router) => router.dispose())
+  activeRouters.clear()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+function mockImageDecoder() {
+  const validDataUrls = new Set(Object.values(VALID_IMAGE_FIXTURES).map(({ dataUrl }) => dataUrl))
+  const close = vi.fn()
+  const decoder = vi.fn(async (blob) => {
+    if (!validDataUrls.has(await readFileAsDataUrl(blob))) {
+      throw new Error('The image could not be decoded.')
+    }
+    return { width: 1, height: 1, close }
+  })
+  class FailedImage {
+    set src(value) {
+      if (value) queueMicrotask(() => this.onerror?.())
+    }
+  }
+
+  vi.stubGlobal('createImageBitmap', decoder)
+  vi.stubGlobal('Image', FailedImage)
+  return { decoder, close }
+}
 
 async function renderPostsRoute(path, user = authUsers.student, { clearEvents = true } = {}) {
   if (clearEvents) {
@@ -35,6 +70,7 @@ async function renderPostsRoute(path, user = authUsers.student, { clearEvents = 
     { path: '/my-posts', element: <MyPostsPage /> },
     { path: '/users/:userId', element: <PublicProfilePage /> },
   ], { initialEntries: [path] })
+  activeRouters.add(router)
 
   const view = render(
     <AuthProvider>
@@ -51,6 +87,14 @@ async function renderPostsRoute(path, user = authUsers.student, { clearEvents = 
 }
 
 describe('posts experience', () => {
+  it('provides an accessible page heading above the Comments section', async () => {
+    await renderPostsRoute('/posts/post-1')
+
+    expect(await screen.findByRole('heading', { name: 'Post details', level: 1 }))
+      .toHaveClass('sr-only')
+    expect(screen.getByRole('heading', { name: /Comments/, level: 2 })).toBeInTheDocument()
+  })
+
   it('opens the actual author profile from a Post photo', async () => {
     const user = userEvent.setup()
     const { router } = await renderPostsRoute('/feed')
@@ -98,6 +142,59 @@ describe('posts experience', () => {
       .toBeInTheDocument()
   })
 
+  it('shows active Representative Posts across classes and account roles', async () => {
+    const otherClassId = 'class-ginf-3'
+    const otherClassStudent = {
+      id: 'student-other-class',
+      name: 'Nadia Student',
+      email: 'nadia@studentplatform.test',
+      role: USER_ROLES.STUDENT,
+      classId: otherClassId,
+      isActive: true,
+    }
+    const otherClassRepresentative = {
+      id: 'representative-other-class',
+      name: 'Youssef Representative',
+      email: 'youssef.rep@studentplatform.test',
+      role: USER_ROLES.STUDENT,
+      classId: otherClassId,
+      isActive: true,
+      isRepresentative: true,
+      representativeStatus: REPRESENTATIVE_STATUS.ACTIVE,
+      designation: 'REPRESENTATIVE',
+    }
+
+    await transact((database) => {
+      database.classes.push({
+        id: otherClassId,
+        name: 'GINF 3 — Génie Informatique',
+        institution: 'ENSA Marrakech',
+        studentIds: [otherClassStudent.id, otherClassRepresentative.id],
+        representativeId: otherClassRepresentative.id,
+        activeRepresentativeIds: [otherClassRepresentative.id],
+      })
+      database.users.push(otherClassStudent, otherClassRepresentative)
+    })
+    const post = await postsService.create({
+      content: 'Platform-wide representative announcement.',
+    }, authUsers.representative.id)
+
+    const viewers = [
+      ['student in the assigned class', authUsers.student],
+      ['student in another class', otherClassStudent],
+      ['another active Representative', otherClassRepresentative],
+      ['Association', authUsers.association],
+      ['Director', authUsers.director],
+    ]
+
+    for (const [, viewer] of viewers) {
+      const view = await renderPostsRoute('/feed', viewer)
+      expect(await screen.findByText(post.content)).toBeInTheDocument()
+      view.unmount()
+      view.router.dispose()
+    }
+  })
+
   it('shows empty and recoverable error states for the service-backed dashboard feed', async () => {
     await transact((database) => {
       database.posts = []
@@ -121,6 +218,7 @@ describe('posts experience', () => {
 
   it('validates creation and creates a representative post with its assigned class and image', async () => {
     const user = userEvent.setup()
+    mockImageDecoder()
     await renderPostsRoute('/posts/create', authUsers.representative)
 
     const content = screen.getByRole('textbox', { name: 'Post content' })
@@ -128,7 +226,7 @@ describe('posts experience', () => {
     expect(await screen.findByText('Write something before publishing your post.')).toBeInTheDocument()
 
     await user.type(content, 'Class photo day is Friday.')
-    const image = new File([new Uint8Array([137, 80, 78, 71])], 'campus.png', { type: 'image/png' })
+    const image = createImageFile('png', 'campus.png')
     await user.upload(document.querySelector('input[type="file"]'), image)
     expect(await screen.findByAltText('Preview of the post attachment')).toHaveAttribute('src', expect.stringContaining('data:image/png;base64'))
     expect(screen.queryByText('Click to upload')).not.toBeInTheDocument()
@@ -144,7 +242,7 @@ describe('posts experience', () => {
     expect(await screen.findByAltText('Preview of the post attachment')).toHaveAttribute('src', expect.stringContaining('data:image/png;base64'))
     await user.click(screen.getByRole('button', { name: 'Remove selected image' }))
 
-    const replacementImage = new File([new Uint8Array([255, 216, 255])], 'campus-replacement.jpg', { type: 'image/jpeg' })
+    const replacementImage = createImageFile('jpeg', 'campus-replacement.jpg')
     await user.upload(document.querySelector('input[type="file"]'), replacementImage)
     expect(await screen.findByAltText('Preview of the post attachment')).toHaveAttribute('src', expect.stringContaining('data:image/jpeg;base64'))
 
@@ -161,10 +259,11 @@ describe('posts experience', () => {
 
   it('does not attach a selected image after it is removed before publishing', async () => {
     const user = userEvent.setup()
+    mockImageDecoder()
     await renderPostsRoute('/posts/create', authUsers.representative)
     await user.type(screen.getByRole('textbox', { name: 'Post content' }), 'Post without an attachment.')
 
-    const image = new File([new Uint8Array([137, 80, 78, 71])], 'remove-me.png', { type: 'image/png' })
+    const image = createImageFile('png', 'remove-me.png')
     await user.upload(document.querySelector('input[type="file"]'), image)
     expect(await screen.findByAltText('Preview of the post attachment')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Remove selected image' }))
@@ -174,6 +273,66 @@ describe('posts experience', () => {
     expect(await screen.findByRole('heading', { name: /Comments/ })).toBeInTheDocument()
     const created = (await postsService.getAll()).find((post) => post.content === 'Post without an attachment.')
     expect(created.imageUrl).toBeNull()
+  })
+
+  it.each([
+    ['malformed text', () => new File(['not a PNG'], 'malformed.png', { type: 'image/png' })],
+    ['truncated image data', () => new File([VALID_IMAGE_FIXTURES.png.bytes.slice(0, 20)], 'truncated.png', { type: 'image/png' })],
+  ])('rejects %s content before Post preview or persistence', async (_caseName, createInvalidFile) => {
+    const user = userEvent.setup()
+    mockImageDecoder()
+    await renderPostsRoute('/posts/create', authUsers.association)
+    await user.type(screen.getByRole('textbox', { name: 'Post content' }), 'Post with invalid image data.')
+
+    const input = screen.getByLabelText('Image attachment (optional)')
+    await user.upload(input, createInvalidFile())
+
+    const error = await screen.findByRole('alert')
+    expect(error).toHaveTextContent('The selected image could not be processed.')
+    expect(input).toHaveAttribute('aria-invalid', 'true')
+    expect(input.getAttribute('aria-describedby').split(' ')).toContain(error.id)
+    expect(input).toHaveFocus()
+    expect(screen.queryByAltText('Preview of the post attachment')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Publish post' }))
+    expect(await screen.findByRole('heading', { name: /Comments/ })).toBeInTheDocument()
+    const created = (await postsService.getAll()).find((post) => post.content === 'Post with invalid image data.')
+    expect(created.imageUrl).toBeNull()
+  })
+
+  it('preserves the current image after an invalid replacement and accepts a valid replacement', async () => {
+    const user = userEvent.setup()
+    mockImageDecoder()
+    const originalImage = VALID_IMAGE_FIXTURES.png.dataUrl
+    const post = await postsService.create({
+      content: 'Post with an existing valid image.',
+      imageUrl: originalImage,
+    }, authUsers.association.id)
+    const { router } = await renderPostsRoute(`/posts/${post.id}/edit`, authUsers.association)
+
+    const preview = await screen.findByAltText('Preview of the post attachment')
+    expect(preview).toHaveAttribute('src', originalImage)
+    await user.click(screen.getByRole('button', { name: 'Replace image' }))
+    const input = screen.getByLabelText('Image attachment (optional)')
+    await user.upload(input, new File(['not an image'], 'bad.png', { type: 'image/png' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The selected image could not be processed.')
+    expect(screen.getByAltText('Preview of the post attachment')).toHaveAttribute('src', originalImage)
+
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByLabelText('Image attachment (optional)')).not.toBeInTheDocument()
+    expect(screen.getByAltText('Preview of the post attachment')).toHaveAttribute('src', originalImage)
+
+    await user.click(screen.getByRole('button', { name: 'Replace image' }))
+    const replacement = createImageFile('jpeg', 'replacement.jpg')
+    await user.upload(screen.getByLabelText('Image attachment (optional)'), replacement)
+    await waitFor(() => {
+      expect(screen.getByAltText('Preview of the post attachment'))
+        .toHaveAttribute('src', VALID_IMAGE_FIXTURES.jpeg.dataUrl)
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/posts/${post.id}`))
+    expect((await postsService.getById(post.id)).imageUrl).toBe(VALID_IMAGE_FIXTURES.jpeg.dataUrl)
   })
 
   it('does not expose post creation to a student and rejects the action in the service', async () => {
@@ -203,11 +362,13 @@ describe('posts experience', () => {
 
   it('edits an authorized post and deletes it with its comments and reactions', async () => {
     const user = userEvent.setup()
-    await renderPostsRoute('/posts/post-1/edit', authUsers.representative)
+    const { router } = await renderPostsRoute('/posts/post-1/edit', authUsers.representative)
     const content = await screen.findByRole('textbox', { name: 'Post content' })
     await user.clear(content)
     await user.type(content, 'Updated class announcement.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/posts/post-1'))
+    expect(await screen.findByRole('textbox', { name: 'Add a comment' })).toBeInTheDocument()
     expect(await screen.findByText('Updated class announcement.')).toBeInTheDocument()
     expect((await postsService.getById('post-1')).content).toBe('Updated class announcement.')
 
@@ -309,6 +470,8 @@ describe('posts experience', () => {
     await user.clear(contentInput)
     await user.type(contentInput, 'Updated Director announcement.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(ownEditView.router.state.location.pathname).toBe('/posts/post-3'))
+    expect(await screen.findByRole('textbox', { name: 'Add a comment' })).toBeInTheDocument()
     expect(await screen.findByText('Updated Director announcement.')).toBeInTheDocument()
     expect((await postsService.getById('post-3')).content).toBe('Updated Director announcement.')
     ownEditView.unmount()

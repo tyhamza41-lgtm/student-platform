@@ -165,6 +165,12 @@ function Topbar() {
                   {t('Dashboard')}
                 </DropdownItem>
                 <DropdownItem
+                  icon={<NavigationIcon name="house" className="size-4" />}
+                  onClick={() => navigate(ROUTES.FEED)}
+                >
+                  {t('Feed')}
+                </DropdownItem>
+                <DropdownItem
                   icon={<NavigationIcon name="users" className="size-4" />}
                   onClick={() => navigate(ROUTES.DIRECTOR.STUDENTS)}
                 >

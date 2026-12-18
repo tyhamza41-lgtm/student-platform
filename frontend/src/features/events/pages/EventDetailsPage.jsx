@@ -78,6 +78,11 @@ function EventDetailsPage() {
   }
 
   const isUpcoming = event && new Date(event.date).getTime() > pageLoadedAt
+  const participantCount = event?.participantCount ?? 0
+  const placesAvailable = Number.isInteger(event?.maxParticipants)
+    ? Math.max(0, event.maxParticipants - participantCount)
+    : null
+  const isFull = placesAvailable === 0
 
   return (
     <div className="mx-auto max-w-4xl space-y-5">
@@ -135,7 +140,14 @@ function EventDetailsPage() {
                 </div>
                 <div>
                   <dt className="text-xs font-semibold uppercase tracking-wide text-slate-400">{t('Participants')}</dt>
-                  <dd className="mt-1 text-sm font-semibold text-slate-800">{event.participantCount ?? 0}</dd>
+                  <dd className="mt-1 text-sm font-semibold text-slate-800">
+                    {participantCount}
+                    {placesAvailable !== null && (
+                      <span className="mt-1 block text-xs font-medium text-slate-600">
+                        {t('Places available: {count}', { count: placesAvailable })}
+                      </span>
+                    )}
+                  </dd>
                 </div>
               </dl>
 
@@ -150,6 +162,10 @@ function EventDetailsPage() {
                     <Button variant="outline" onClick={() => setConfirmCancel(true)}>
                       {t('Cancel participation')}
                     </Button>
+                  ) : isFull ? (
+                    <p role="status" className="text-sm font-semibold text-rose-700">
+                      {t('This event is full.')}
+                    </p>
                   ) : (
                     <Button onClick={() => setSelectedEvent(event)}>{t('Register for this event')}</Button>
                   )}

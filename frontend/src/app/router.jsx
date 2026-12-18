@@ -1,29 +1,10 @@
+/* eslint-disable react-refresh/only-export-components */
+import { lazy, Suspense } from 'react'
 import { createBrowserRouter, Navigate } from 'react-router'
 
 import MainLayout from '../layouts/MainLayout'
 import PublicLayout from '../layouts/PublicLayout'
-import PlaceholderPage from '../components/common/PlaceholderPage'
 import NotFoundPage from '../components/common/NotFoundPage'
-import StudentDashboard from '../features/students/pages/StudentDashboard'
-import EventsListPage from '../features/events/pages/EventsListPage'
-import EventDetailsPage from '../features/events/pages/EventDetailsPage'
-import EventFormPage from '../features/events/pages/EventFormPage'
-import AssociationEventsPage from '../features/events/pages/AssociationEventsPage'
-import PostDetailsPage from '../features/posts/pages/PostDetailsPage'
-import PostFormPage from '../features/posts/pages/PostFormPage'
-import MyPostsPage from '../features/posts/pages/MyPostsPage'
-import IssuesListPage from '../features/issues/pages/IssuesListPage'
-import IssueDetailsPage from '../features/issues/pages/IssueDetailsPage'
-import IssueFormPage from '../features/issues/pages/IssueFormPage'
-import ProfilePage from '../features/profiles/pages/ProfilePage'
-import PublicProfilePage from '../features/profiles/pages/PublicProfilePage'
-import MyActivityPage from '../features/activity/pages/MyActivityPage'
-import DirectorDashboard from '../features/director/pages/DirectorDashboard'
-import StudentsPage from '../features/director/pages/StudentsPage'
-import AssociationsPage from '../features/director/pages/AssociationsPage'
-import RepresentativesPage from '../features/director/pages/RepresentativesPage'
-import MockLoginPage from '../features/auth/pages/MockLoginPage'
-import SettingsPage from '../features/settings/pages/SettingsPage'
 import { ROUTES } from '../constants/routes'
 import { USER_ROLES } from '../constants/roles'
 import {
@@ -33,12 +14,43 @@ import {
   RequireRole,
 } from './RouteGuards'
 
+const StudentDashboard = lazy(() => import('../features/students/pages/StudentDashboard'))
+const EventsListPage = lazy(() => import('../features/events/pages/EventsListPage'))
+const EventDetailsPage = lazy(() => import('../features/events/pages/EventDetailsPage'))
+const EventFormPage = lazy(() => import('../features/events/pages/EventFormPage'))
+const AssociationEventsPage = lazy(() => import('../features/events/pages/AssociationEventsPage'))
+const PostDetailsPage = lazy(() => import('../features/posts/pages/PostDetailsPage'))
+const PostFormPage = lazy(() => import('../features/posts/pages/PostFormPage'))
+const MyPostsPage = lazy(() => import('../features/posts/pages/MyPostsPage'))
+const IssuesListPage = lazy(() => import('../features/issues/pages/IssuesListPage'))
+const IssueDetailsPage = lazy(() => import('../features/issues/pages/IssueDetailsPage'))
+const IssueFormPage = lazy(() => import('../features/issues/pages/IssueFormPage'))
+const ProfilePage = lazy(() => import('../features/profiles/pages/ProfilePage'))
+const PublicProfilePage = lazy(() => import('../features/profiles/pages/PublicProfilePage'))
+const MyActivityPage = lazy(() => import('../features/activity/pages/MyActivityPage'))
+const DirectorDashboard = lazy(() => import('../features/director/pages/DirectorDashboard'))
+const StudentsPage = lazy(() => import('../features/director/pages/StudentsPage'))
+const AssociationsPage = lazy(() => import('../features/director/pages/AssociationsPage'))
+const RepresentativesPage = lazy(() => import('../features/director/pages/RepresentativesPage'))
+const MockLoginPage = lazy(() => import('../features/auth/pages/MockLoginPage'))
+const StudentRegistrationPage = lazy(() => import('../features/auth/pages/StudentRegistrationPage'))
+const ChangePasswordPage = lazy(() => import('../features/auth/pages/ChangePasswordPage'))
+const SettingsPage = lazy(() => import('../features/settings/pages/SettingsPage'))
+
+function RoutePage({ children }) {
+  return (
+    <Suspense fallback={<p role="status" className="p-6 text-center text-sm text-slate-500">Loading page…</p>}>
+      {children}
+    </Suspense>
+  )
+}
+
 const router = createBrowserRouter([
   {
     element: <PublicOnlyRoute />,
     children: [
       {
-        element: <PublicLayout />,
+        element: <RoutePage><PublicLayout /></RoutePage>,
         children: [
           {
             path: ROUTES.AUTH.LOGIN,
@@ -46,12 +58,7 @@ const router = createBrowserRouter([
           },
           {
             path: ROUTES.AUTH.REGISTER,
-            element: (
-              <PlaceholderPage
-                title="Create account"
-                description="Registration page — coming soon."
-              />
-            ),
+            element: <StudentRegistrationPage />,
           },
         ],
       },
@@ -61,11 +68,19 @@ const router = createBrowserRouter([
     element: <RequireAuth />,
     children: [
       {
-        element: <MainLayout />,
+        element: <RoutePage><MainLayout /></RoutePage>,
         children: [
           {
             path: ROUTES.HOME,
             element: <Navigate to={ROUTES.FEED} replace />,
+          },
+          {
+            path: ROUTES.ASSOCIATION.CHANGE_PASSWORD,
+            element: (
+              <RequireRole roles={[USER_ROLES.ASSOCIATION]}>
+                <ChangePasswordPage />
+              </RequireRole>
+            ),
           },
           {
             path: ROUTES.FEED,

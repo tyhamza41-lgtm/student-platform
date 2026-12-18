@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useId, useState } from 'react'
 import { Link } from 'react-router'
 import { Alert, Avatar, Button, EmptyState, Popover } from '../../../components/ui'
 import NavigationIcon from '../../../components/navigation/NavigationIcon'
@@ -13,6 +13,7 @@ function NotificationsPopover() {
   const { currentUser } = useAuth()
   const t = useTranslation()
   const locale = getCurrentLocale()
+  const headingId = useId()
   const [notificationState, setNotificationState] = useState({ userId: null, notifications: [] })
   const [isOpen, setIsOpen] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -86,6 +87,7 @@ function NotificationsPopover() {
 
   return (
     <Popover
+      ariaLabelledBy={headingId}
       trigger={(
         <button
           type="button"
@@ -112,7 +114,7 @@ function NotificationsPopover() {
       <section aria-label={t('Notifications')}>
         <header className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3">
           <div>
-            <h2 className="text-sm font-bold text-slate-900">{t('Notifications')}</h2>
+            <h2 id={headingId} className="text-sm font-bold text-slate-900">{t('Notifications')}</h2>
             <p className="mt-0.5 text-xs text-slate-500">
               {unreadCount ? `${unreadCount} ${t('unread')}` : t('You’re all caught up')}
             </p>

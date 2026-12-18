@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
 import { Alert, Button, Card, FileUpload, FormField, Textarea } from '../../../components/ui'
 import { ROUTES } from '../../../constants/routes'
@@ -6,6 +6,7 @@ import { USER_ROLES } from '../../../constants/roles'
 import { useAuth } from '../../../context/AuthContext'
 import { isRepresentative } from '../../../constants/navigation'
 import { useTranslation } from '../../../context/PreferencesContext'
+import { getImageMimeType, validateImageContent } from '../../../utils/imageValidation'
 import * as postsService from '../posts.service'
 import { canCreatePost, canEditPost } from '../postPermissions'
 
@@ -14,9 +15,20 @@ const MAX_IMAGE_SIZE = 2 * 1024 * 1024
 function readImage(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
-    reader.onload = () => resolve(reader.result)
+    const mimeType = getImageMimeType(file.name)
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result)
+      } else {
+        reject(new Error('The selected image could not be read.'))
+      }
+    }
     reader.onerror = () => reject(new Error('The selected image could not be read.'))
-    reader.readAsDataURL(file)
+    if (!mimeType) {
+      reject(new Error('The selected image could not be processed. Choose another image.'))
+      return
+    }
+    reader.readAsDataURL(file.slice(0, file.size, mimeType))
   })
 }
 
@@ -30,6 +42,12 @@ function PostFormPage() {
   const [imageUrl, setImageUrl] = useState(null)
   const [imageFile, setImageFile] = useState(null)
   const [imagePreview, setImagePreview] = useState('')
+  const [isReplacingImage, setIsReplacingImage] = useState(false)
+  const [imageBusy, setImageBusy] = useState(false)
+  const [imageReading, setImageReading] = useState(false)
+  const imageBusyRef = useRef(false)
+  const imageValidationPendingRef = useRef(false)
+  const imageReadPendingRef = useRef(false)
   const [loading, setLoading] = useState(isEditing)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -60,20 +78,36 @@ function PostFormPage() {
     return () => { active = false }
   }, [currentUser, isEditing, postId])
 
+  function updateImageBusy() {
+    imageBusyRef.current = imageValidationPendingRef.current || imageReadPendingRef.current
+    setImageBusy(imageBusyRef.current)
+    setImageReading(imageReadPendingRef.current)
+  }
+
+  function handleImageValidationState(isValidating) {
+    imageValidationPendingRef.current = isValidating
+    updateImageBusy()
+  }
+
   async function handleImageChange(files) {
     const file = files[0] || null
-    setImageFile(file)
-    setError('')
     if (!file) {
-      setImagePreview(imageUrl || '')
       return
     }
+
+    setError('')
+    imageReadPendingRef.current = true
+    updateImageBusy()
     try {
-      setImagePreview(await readImage(file))
+      const preview = await readImage(file)
+      setImageFile(file)
+      setImagePreview(preview)
+      setIsReplacingImage(false)
     } catch (readError) {
-      setImageFile(null)
-      setImagePreview('')
       setError(readError.message)
+    } finally {
+      imageReadPendingRef.current = false
+      updateImageBusy()
     }
   }
 
@@ -81,11 +115,16 @@ function PostFormPage() {
     setImageFile(null)
     setImageUrl(null)
     setImagePreview('')
+    setIsReplacingImage(false)
   }
 
   async function handleSubmit(event) {
     event.preventDefault()
     setError('')
+    if (imageBusyRef.current) {
+      setError('Wait for image validation to finish.')
+      return
+    }
     if (!content.trim()) {
       setError('Write something before publishing your post.')
       return
@@ -175,14 +214,17 @@ function PostFormPage() {
               />
             </FormField>
 
-            {!imagePreview && !imageFile && (
+            {(!imagePreview || isReplacingImage) && (
               <FileUpload
                 label={t('Image attachment (optional)')}
-                accept="image/*"
+                accept=".jpg,.jpeg,.png,.webp"
                 maxSize={MAX_IMAGE_SIZE}
                 files={[]}
                 onChange={handleImageChange}
-                helperText={t('PNG, JPG, GIF, or WebP up to 2 MB.')}
+                validateFile={(file, options) => validateImageContent(file, t, options)}
+                onValidationStateChange={handleImageValidationState}
+                disabled={imageReading}
+                helperText={t('PNG, JPG, or WebP up to 2 MB.')}
               />
             )}
 
@@ -198,12 +240,22 @@ function PostFormPage() {
                   <button
                     type="button"
                     aria-label={t('Remove selected image')}
+                    disabled={imageBusy}
                     onClick={handleRemoveImage}
                     className="absolute end-2 top-2 inline-flex size-8 items-center justify-center rounded-full bg-white text-lg font-bold text-slate-700 shadow hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500"
                   >
                     <span aria-hidden="true">×</span>
                   </button>
                 </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={imageBusy}
+                  onClick={() => setIsReplacingImage((replacing) => !replacing)}
+                >
+                  {t(isReplacingImage ? 'Cancel' : 'Replace image')}
+                </Button>
               </div>
             )}
 
@@ -214,7 +266,7 @@ function PostFormPage() {
               >
                 {t('Cancel')}
               </Link>
-              <Button type="submit" isLoading={saving} disabled={!canSubmit}>
+              <Button type="submit" isLoading={saving} disabled={!canSubmit || imageBusy}>
                 {t(isEditing ? 'Save changes' : 'Publish post')}
               </Button>
             </div>

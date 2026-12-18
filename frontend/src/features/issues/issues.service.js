@@ -166,6 +166,11 @@ export async function deleteIssue(id, actorId) {
       }
     }
     database.comments = database.comments.filter((comment) => comment.issueId !== id)
+    for (const notification of database.notifications) {
+      if (notification.itemType === 'CLASS_ISSUE' && notification.itemId === id) {
+        notification.href = null
+      }
+    }
     database.issues = database.issues.filter((item) => item.id !== id)
     return issue
   })

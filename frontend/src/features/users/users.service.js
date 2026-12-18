@@ -77,15 +77,18 @@ export async function deleteUser(id, directorId) {
       database.events.some((event) => (
         event.ownerId === id ||
         (event.ownerType === USER_ROLES.ASSOCIATION && user.associationId && event.ownerId === user.associationId)
-      )) ||
-      database.notifications.some((notification) => notification.creatorId === id)
+      ))
     if (isReferenced) {
       throw new MockDataError('CONFLICT', 'This user is referenced by platform records and cannot be deleted.')
     }
     for (const association of database.associations) {
       if (association.accountUserId === id) {
         association.accountUserId = null
+        association.userId = null
       }
+    }
+    for (const notification of database.notifications) {
+      if (notification.creatorId === id) notification.creatorId = null
     }
     for (const studentClass of database.classes) {
       studentClass.studentIds = studentClass.studentIds.filter((studentId) => studentId !== id)
